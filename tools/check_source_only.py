@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT_SUFFIXES = {'.cpp', '.mm', '.h', '.py', '.md', '.txt', '.cmake', '.yml', '.yaml', '.toml', '.swift', '.win'}
-SPECIAL_NAMES = {'.gitignore', '.gitattributes', 'CMakeLists.txt', 'LICENSE', 'NOTICE'}
+SPECIAL_NAMES = {'.gitignore', '.gitattributes', 'CMakeLists.txt', 'LICENSE', 'NOTICE', 'VERSION'}
 BINARY_MAGIC = (b'MZ', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\x7fELF')
 
 

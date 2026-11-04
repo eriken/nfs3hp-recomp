@@ -115,11 +115,33 @@ python3 tools/check_source_only.py
 ```
 
 The source audit checks Git's actual staged bytes. It rejects local/generated
-directories, binaries, media, and embedded executable segment arrays. The CI template in `.github/source-checks.yml` repeats the audit and runs
-synthetic tests without a game disc when installed under `.github/workflows/`.
-It is kept as a template because the current GitHub connection lacks workflow-write permission. Keep `work/`, `outputs/`,
+directories, binaries, media, and embedded executable segment arrays. The launcher workflow runs these checks before packaging. Keep `work/`, `outputs/`,
 `local/`, `generated/`, build directories, and packaged apps out of commits.
 
 See [THIRD_PARTY.md](THIRD_PARTY.md) for provenance and retained source notices.
 Upstream supplied no top-level license; this repository does not assign a new
 blanket license to inherited code.
+
+
+## Automated launcher builds
+
+Bump the root `VERSION` file (X.Y.Z) and push to `main` to build the launcher.
+The workflow uses GitHub’s macOS 15 Apple Silicon runner and also explicitly
+checks that the host is ARM64. SDL is built from the pinned source commit;
+only the handwritten runtime is compiled in CI. No game disc is supplied.
+
+Every successful version bump publishes an experimental `vX.Y.Z` GitHub release
+containing the compressed DMG and its SHA-256 checksum. The DMG contains the app,
+installation notes, a file manifest, and an Applications shortcut. Its mounted
+contents are audited again before upload. Duplicate version tags fail rather
+than replacing an existing release. Use a new version for each release.
+
+Actions → Apple Silicon launcher → Run workflow builds the current VERSION
+and retains artifacts for 30 days without creating a release. Builds require no
+Apple secrets: apps are ad-hoc signed and are not notarized. Developer ID signing
+and notarization can be added when Apple credentials are available.
+
+For a local DMG build, install requirements.txt in an ARM64 Python environment
+and run `python tools/build_macos_release.py --version 0.1.0`. The script builds
+SDL, the runtime, and launcher, audits the package, and verifies the DMG by
+mounting it read-only. Outputs stay in the ignored dist/ directory.
