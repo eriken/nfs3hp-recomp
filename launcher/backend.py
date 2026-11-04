@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Import the user's NFS III disc and run the local native prototype."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+import plistlib
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+EXPECTED = {
+    'nfs3.exe': 'b390be67925b2ad0857fc67dd6431ce68be597253eaa47c30789dc885a19d51b',
+    'eacsnd.dll': '30288653eb2e0b59a3173530433a4adb8ea0dc66cdbc46aadf742dc53ab62b46',
+    'softtria.dll': '8ea15aac0a7095b7d750cd75bbc9095553b6f708d1b89ca807864294a1a12b02',
+    'voodoo2a.dll': 'f65f00e6fa6a5a67e11ff38d661b3d493474d0e075c9183a7b244b1143cea88e',
+}
+
+def status(value):
+    print('STATUS: ' + value, flush=True)
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+def disc_source(path):
+    if path.suffix.lower() == '.cue':
+        cue = path.read_text(encoding='utf-8-sig')
+        files = re.findall(r'^\s*FILE\s+"([^"]+)"\s+BINARY\s*$', cue, re.I | re.M)
+        tracks = re.findall(r'^\s*TRACK\s+\d+\s+(\S+)', cue, re.I | re.M)
+        if len(files) != 1 or [track.upper() for track in tracks] != ['MODE1/2352']:
+            raise ValueError('Use a single-track MODE1/2352 NFS III CUE/BIN image, or an ISO.')
+        path = path.parent / files[0]
+    if not path.is_file():
+        raise ValueError('The disc image is missing. Keep the CUE and its BIN file together.')
+    with path.open('rb') as f:
+        for stride, header in ((2048, 0), (2352, 16)):
+            f.seek(16 * stride + header)
+            if f.read(7) == b'\x01CD001\x01':
+                return path, stride, header
+    raise ValueError('This file is not a supported ISO or MODE1 BIN disc image.')
+
+class Disc:
+    def __init__(self, path, stride, header):
+        self.stream = path.open('rb')
+        self.stride, self.header = stride, header
+        self.sectors = path.stat().st_size // stride
+        self.encoding = 'ascii'
+        self.root = self.read(16 * 2048, 2048)[156:190]
+        for sector in range(17, min(48, self.sectors)):
+            desc = self.read(sector * 2048, 2048)
+            if desc[0] == 255:
+                break
+            if desc[:7] == b'\x02CD001\x01' and desc[88:91] in (b'%/@', b'%/C', b'%/E'):
+                self.root, self.encoding = desc[156:190], 'utf-16-be'
+                break
+
+    def read(self, offset, count):
+        if offset < 0 or count < 0 or offset + count > self.sectors * 2048:
+            raise ValueError('The disc image is truncated or contains an invalid file extent.')
+        result = bytearray()
+        while count:
+            sector, pos = divmod(offset, 2048)
+            n = min(count, 2048 - pos)
+            self.stream.seek(sector * self.stride + self.header + pos)
+            block = self.stream.read(n)
+            if len(block) != n:
+                raise ValueError('The disc image ended unexpectedly.')
+            result.extend(block)
+            offset, count = offset + n, count - n
+        return bytes(result)
+
+    def entries(self, record):
+        extent, size = struct.unpack_from('<I', record, 2)[0], struct.unpack_from('<I', record, 10)[0]
+        data, pos = self.read(extent * 2048, size), 0
+        while pos < len(data):
+            length = data[pos]
+            if not length:
+                pos = (pos // 2048 + 1) * 2048
+                continue
+            item = data[pos:pos+length]
+            if length < 34 or len(item) != length:
+                raise ValueError('Invalid directory record in disc image.')
+            pos += length
+            raw = item[33:33+item[32]]
+            if raw in (b'\0', b'\1'):
+                continue
+            name = raw.decode(self.encoding).split(';')[0]
+            if not name or name in ('.', '..') or '/' in name or '\\' in name:
+                raise ValueError('Invalid filename in disc image.')
+            yield name, item
+
+    def file(self, record):
+        return self.read(struct.unpack_from('<I', record, 2)[0] * 2048,
+                         struct.unpack_from('<I', record, 10)[0])
+
+    def extract(self, record, target, depth=0):
+        if depth > 32:
+            raise ValueError('Invalid directory nesting in disc image.')
+        target.mkdir(parents=True, exist_ok=True)
+        for name, item in self.entries(record):
+            if item[25] & 2:
+                self.extract(item, target / name, depth + 1)
+            else:
+                (target / name).write_bytes(self.file(item))
+
+def find(root, name):
+    return next((p for p in root.iterdir() if p.name.casefold() == name.casefold()), None)
+
+def unpack_car(archive):
+    b = archive.read_bytes()
+    if b[:4] != b'BIGF':
+        raise ValueError('Invalid NFS III car archive: ' + archive.name)
+    count, offset = struct.unpack_from('>I', b, 8)[0], 16
+    if count > 10000:
+        raise ValueError('Invalid car archive entry count.')
+    for _ in range(count):
+        start, size = struct.unpack_from('>II', b, offset)
+        end = b.index(0, offset + 8)
+        name = b[offset+8:end].decode('ascii')
+        offset = end + 1
+        parts = PurePosixPath(name.replace('\\', '/'))
+        if parts.is_absolute() or '..' in parts.parts or not parts.parts or start + size > len(b):
+            raise ValueError('Invalid car archive entry.')
+        target = archive.parent.joinpath(*parts.parts)
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(b[start:start+size])
+    for source, target in [('IPSPCHE.VIV', 'IPSPCH.VIV'), ('CARDESE.BNK', 'CARDES.BNK'), ('MANDESE.BNK', 'MANDES.BNK')]:
+        original = find(archive.parent, source)
+        if original:
+            shutil.copy2(original, archive.parent / target)
+
+def cache_valid(directory, image_hash):
+    try:
+        manifest = json.loads((directory / 'installation.json').read_text())
+        return (manifest['disc_sha256'] == image_hash and manifest['format'] == 1
+                and (directory / 'GameData/install.win').is_file()
+                and all((p := find(directory / 'GameData', name)) and digest(p) == expected
+                        for name, expected in EXPECTED.items()))
+    except (OSError, ValueError, KeyError):
+        return False
+
+def prepare(image, resources, library, log):
+    path, stride, header = disc_source(image)
+    status('Checking your NFS III disc…')
+    image_hash = digest(path)
+    directory = library / 'Installations' / image_hash
+    if cache_valid(directory, image_hash):
+        status('Using your prepared game.')
+        return directory
+    if directory.exists():
+        raise ValueError('This prepared installation is incomplete. Its files were preserved; see the log before repairing it.')
+    disc = Disc(path, stride, header)
+    try:
+        entries = {name.lower(): item for name, item in disc.entries(disc.root)}
+        for name, expected in EXPECTED.items():
+            if name not in entries or hashlib.sha256(disc.file(entries[name])).hexdigest() != expected:
+                raise ValueError('This is not the supported NFS III PC disc revision. Choose your original NFS3.CUE or matching ISO.')
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='import-', dir=directory.parent) as temporary:
+            staging = Path(temporary)
+            data = staging / 'GameData'
+            status('Importing your disc into the private game library…')
+            disc.extract(disc.root, data)
+            status('Preparing cars and installation paths…')
+            cars = find(find(data, 'gamedata'), 'carmodel')
+            for car in cars.iterdir():
+                if car.is_dir() and (archive := find(car, 'car.viv')):
+                    unpack_car(archive)
+            # Preserve the installer's line order; the engine addresses these by index.
+            shutil.copy2(resources / 'install.win', data / 'install.win')
+            icon = find(data, 'nfs3.ico')
+            if icon:
+                try:
+                    subprocess.run([sys.executable, str(resources / 'convert_disc_icon.py'), '--ico', str(icon), '--output', str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
+                except (OSError, subprocess.CalledProcessError) as error:
+                    print('Optional icon conversion: ' + str(error), file=log)
+            (staging / 'installation.json').write_text(json.dumps({'format': 1, 'disc_sha256': image_hash}, indent=2))
+            staging.rename(directory)
+    finally:
+        disc.stream.close()
+    return directory
+
+
+def run(command, log, env=None):
+    subprocess.run([str(item) for item in command], stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
+
+
+def build_game(directory, resources, log):
+    config = json.loads((resources / "release.json").read_text())
+    stamp = directory / "native-build.json"
+    binary = directory / "bin/nfs3hp"
+    sdl = directory / "Frameworks/libSDL3.0.dylib"
+    try:
+        cached = json.loads(stamp.read_text())
+        if (cached["build_id"] == config["build_id"] and binary.is_file()
+                and digest(binary) == cached["binary_sha256"] and sdl.is_file()
+                and digest(sdl) == cached["sdl_sha256"]):
+            return
+    except (OSError, ValueError, KeyError):
+        pass
+    source = resources / "Source"
+    env = dict(os.environ, PYTHONPATH=str(resources / "Python"), PYTHONDONTWRITEBYTECODE="1")
+    # Build directories are versioned independently from the saved game data.
+    generated = directory / "Builds" / config["build_id"] / "generated"
+    if not (generated / "generation.json").is_file():
+        if (generated / "src").exists():
+            raise RuntimeError("An earlier game translation was interrupted. Preserve your saves and remove only the incomplete Builds folder before retrying.")
+        status("Translating your game locally. First launch can take a few minutes…")
+        run([sys.executable, source / "tools/generate.py", "--game-root", directory / "GameData", "--output", generated], log, env)
+    status("Building your private game. First launch can take a few minutes…")
+    compiler = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"], stderr=log).decode().strip()
+    disassembly = generated / "src/nfs3hp/disassembly"
+    objects = generated.parent / "objects"
+    objects.mkdir(exist_ok=True)
+    sources = sorted(disassembly.glob("*.cpp")) + [source / "src/nfs3hp/nfs3hp_main.cpp"]
+    flags = ["-std=c++17", "-O2", "-arch", "arm64", "-mmacosx-version-min=15.0", "-DWITH_MMX",
+             "-DGL_SILENCE_DEPRECATION", "-I" + str(source / "include"), "-I" + str(disassembly),
+             "-I" + str(resources / "SDLHeaders")]
+    def compile_source(item):
+        index, cpp = item
+        obj = objects / ("%03d.o" % index)
+        run([compiler] + flags + ["-c", cpp, "-o", obj], log, env)
+        return obj
+    with ThreadPoolExecutor(max_workers=min(4, max(1, (os.cpu_count() or 2) // 2))) as pool:
+        compiled = list(pool.map(compile_source, enumerate(sources)))
+    binary.parent.mkdir(exist_ok=True)
+    sdl.parent.mkdir(exist_ok=True)
+    if sdl.exists():
+        sdl.chmod(0o755)
+    shutil.copy2(resources.parent / "Frameworks/libSDL3.0.dylib", sdl)
+    run([compiler, "-arch", "arm64", "-mmacosx-version-min=15.0", *compiled,
+         resources / "Runtime/libnfs_core.a", sdl, "-framework", "OpenGL", "-framework", "AppKit",
+         "-Wl,-rpath,@executable_path/../Frameworks", "-o", binary], log, env)
+    run(["/usr/bin/codesign", "--force", "--sign", "-", binary], log)
+    stamp.write_text(json.dumps({"build_id": config["build_id"], "binary_sha256": digest(binary),
+                                 "sdl_sha256": digest(sdl)}, indent=2) + "\n")
+
+
+def game_bundle(directory, resources, log):
+    """Give the privately built game a macOS identity for Dock/app switching."""
+    app = directory / 'Need for Speed III.app'
+    contents = app / 'Contents'
+    info = {'CFBundleName': 'Need for Speed III', 'CFBundleDisplayName': 'Need for Speed III',
+            'CFBundleIdentifier': 'local.nfs3hp.game', 'CFBundleExecutable': 'nfs3hp',
+            'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'LSMinimumSystemVersion': '15.0',
+            'NSHighResolutionCapable': True, 'CFBundleIconFile': 'Game.icns'}
+    files = [(directory / 'bin/nfs3hp', contents / 'MacOS/nfs3hp'),
+             (directory / 'Frameworks/libSDL3.0.dylib', contents / 'Frameworks/libSDL3.0.dylib'),
+             (resources / 'Launcher.icns', contents / 'Resources/Game.icns')]
+    plist = contents / 'Info.plist'
+    data = plistlib.dumps(info)
+    inputs = {str(destination.relative_to(app)): digest(source) for source, destination in files}
+    inputs['Contents/Info.plist'] = hashlib.sha256(data).hexdigest()
+    stamp = directory / 'game-bundle.json'
+    try:
+        cached = json.loads(stamp.read_text())
+        actual = {str(path.relative_to(app)): digest(path) for path in app.rglob('*') if path.is_file()}
+        if cached['inputs'] == inputs and cached['outputs'] == actual and actual:
+            return contents / 'MacOS/nfs3hp'
+    except (OSError, ValueError, KeyError):
+        pass
+    for source, destination in files:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            destination.chmod(0o755)
+        shutil.copy2(source, destination)
+    plist.write_bytes(data)
+    run(['/usr/bin/codesign', '--force', '--sign', '-', app], log)
+    # Signing can change the copied executable's bytes. Record signed outputs
+    # separately from their source hashes so later launches reuse a valid bundle.
+    outputs = {str(path.relative_to(app)): digest(path) for path in app.rglob('*') if path.is_file()}
+    stamp.write_text(json.dumps({'inputs': inputs, 'outputs': outputs}, indent=2) + '\n')
+    return contents / 'MacOS/nfs3hp'
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--iso', required=True, type=Path)
+    parser.add_argument('--resources', required=True, type=Path)
+    parser.add_argument('--cache-root', required=True, type=Path)
+    parser.add_argument('--render-scale', type=int, choices=(1, 2, 3), default=1)
+    parser.add_argument('--fullscreen', action='store_true')
+    parser.add_argument('--prepare-only', action='store_true')
+    args = parser.parse_args()
+    args.cache_root.mkdir(exist_ok=True, parents=True)
+    with (args.cache_root / 'launcher.log').open('w') as log:
+        try:
+            directory = prepare(args.iso.resolve(), args.resources.resolve(), args.cache_root.resolve(), log)
+            icon = directory / 'Game.png'
+            if icon.is_file():
+                print('ICON: ' + str(icon), flush=True)
+            if args.prepare_only:
+                status('Your game is ready.')
+                return 0
+            env = dict(os.environ, NFS2SEA_RENDER_SCALE=str(args.render_scale),
+                       NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0', NFS2SEA_WIDESCREEN='0')
+            env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
+            if not args.fullscreen:
+                env['NFS2SEA_WINDOW_HEIGHT_PERCENT'] = ('55', '70', '85')[args.render_scale - 1]
+            env['NFS2SEA_ICON'] = str(directory / 'Game.bmp')
+            build_game(directory, args.resources.resolve(), log)
+            game = game_bundle(directory, args.resources.resolve(), log)
+            status('Running Need for Speed III…')
+            result = subprocess.run([str(game), str(directory / 'GameData')], stdout=log, stderr=subprocess.STDOUT, env=env)
+            if result.returncode:
+                raise RuntimeError('The game quit unexpectedly. Open the log for details.')
+            status('Ready to launch again.')
+            return 0
+        except Exception as error:
+            print('ERROR: ' + str(error), flush=True)
+            print(repr(error), file=log)
+            return 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())

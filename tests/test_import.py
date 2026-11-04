@@ -1,0 +1,128 @@
+import hashlib
+import io
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from launcher import backend
+from tools.check_source_only import violation
+from tools.generate import generate
+
+
+def record(sector, size, name, directory=False):
+    raw = name.encode('ascii') if isinstance(name, str) else name
+    length = 33 + len(raw) + (1 if len(raw) % 2 == 0 else 0)
+    data = bytearray(length)
+    data[0] = length
+    struct.pack_into('<I', data, 2, sector)
+    struct.pack_into('>I', data, 6, sector)
+    struct.pack_into('<I', data, 10, size)
+    struct.pack_into('>I', data, 14, size)
+    data[25] = 2 if directory else 0
+    data[28:32] = b'\x01\0\0\x01'
+    data[32] = len(raw)
+    data[33:33+len(raw)] = raw
+    return data
+
+
+def synthetic_disc(path, raw=False):
+    """Entirely synthetic ISO9660; no game material is used by these tests."""
+    image = bytearray(32 * 2048)
+    image[16*2048:16*2048+7] = b'\x01CD001\x01'
+    image[17*2048:17*2048+7] = b'\xffCD001\x01'
+    image[16*2048+156:16*2048+190] = record(20, 2048, b'\0', True)
+    rows, hashes = bytearray(), {}
+    for sector, name in enumerate(backend.EXPECTED, 21):
+        content = ('Synthetic input: ' + name).encode()
+        hashes[name] = hashlib.sha256(content).hexdigest()
+        image[sector*2048:sector*2048+len(content)] = content
+        rows.extend(record(sector, len(content), name.upper()+';1'))
+    rows.extend(record(26, 2048, 'GAMEDATA', True))
+    image[20*2048:20*2048+len(rows)] = rows
+    rows = record(27, 2048, 'CARMODEL', True)
+    image[26*2048:26*2048+len(rows)] = rows
+    if raw:
+        image = b''.join(b'\0'*16 + image[i:i+2048] + b'\0'*288 for i in range(0, len(image), 2048))
+    path.write_bytes(image)
+    return hashes
+
+
+class DiscTests(unittest.TestCase):
+    def test_import_iso_and_cue_and_preserve_saves(self):
+        for raw in (False, True):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                image = root / ('test.bin' if raw else 'test.iso')
+                expected = synthetic_disc(image, raw)
+                selected = image
+                if raw:
+                    selected = root / 'test.cue'
+                    selected.write_text('FILE "test.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+                resources = root / 'resources'
+                resources.mkdir()
+                (resources / 'install.win').write_text('synthetic paths\n')
+                library = root / 'library'
+                with patch.dict(backend.EXPECTED, expected, clear=True):
+                    prepared = backend.prepare(selected, resources, library, io.StringIO())
+                    self.assertEqual((prepared/'GameData/install.win').read_text(), 'synthetic paths\n')
+                    save = prepared / 'GameData/player.save'
+                    save.write_bytes(b'Keep my progress')
+                    mtime = save.stat().st_mtime_ns
+                    again = backend.prepare(selected, resources, library, io.StringIO())
+                    self.assertEqual(again, prepared)
+                    self.assertEqual(save.read_bytes(), b'Keep my progress')
+                    self.assertEqual(save.stat().st_mtime_ns, mtime)
+
+    def test_unsupported_revision_creates_no_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image = root/'wrong.iso'
+            synthetic_disc(image)
+            with self.assertRaisesRegex(ValueError, 'not the supported'):
+                backend.prepare(image, root, root/'library', io.StringIO())
+            self.assertFalse((root/'library').exists())
+
+    def test_truncated_image_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            image = Path(temporary)/'bad.iso'
+            image.write_bytes(b'incomplete')
+            with self.assertRaisesRegex(ValueError, 'not a supported'):
+                backend.disc_source(image)
+
+    def test_archive_path_traversal_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary)/'car.viv'
+            name = b'../escaped.txt\0'
+            header = 24+len(name)
+            archive.write_bytes(b'BIGF'+struct.pack('>III', header+1, 1, header)
+                                +struct.pack('>II', header, 1)+name+b'x')
+            with self.assertRaisesRegex(ValueError, 'Invalid car archive'):
+                backend.unpack_car(archive)
+
+    def test_generator_rejects_wrong_inputs_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.assertRaisesRegex(ValueError, 'Missing or unsupported'):
+                generate(root, root/'output')
+            self.assertFalse((root/'output').exists())
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_generated_code_and_discs_rejected(self):
+        for path, data in [('generated/src/game.cpp', b'code'), ('outputs/Game.app/file', b'data'),
+                           ('src/nfs3hp/disassembly/game.cpp', b'code'), ('disc.iso', b'CD001'),
+                           ('src/code.cpp', b'const x86::reg8 Application::s_textSegment[] = {1};'),
+                           ('src/code.cpp', b'MZfake executable')]:
+            with self.subTest(path=path):
+                self.assertIsNotNone(violation(path, data))
+
+    def test_launcher_and_import_configuration_allowed(self):
+        self.assertIsNone(violation('launcher/Launcher.swift', b'import SwiftUI'))
+        self.assertIsNone(violation('launcher/install.win', b'english\nlocal\n'))
+
+
+if __name__ == '__main__':
+    unittest.main()

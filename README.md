@@ -1,0 +1,125 @@
+# NFS III: Hot Pursuit — native Mac recompilation
+
+Experimental Apple Silicon port of the original **Windows PC edition of Need
+for Speed III: Hot Pursuit (1998)**, with a native SwiftUI launcher. Based on
+[motor-dev/nfs-recompiled](https://github.com/motor-dev/nfs-recompiled), with
+macOS runtime improvements carried across from our NFS II SE project.
+
+The game runs its statically translated x86 code natively on ARM64. Its original
+Voodoo2 renderer calls a Glide-to-OpenGL compatibility layer. No Windows, Wine,
+or Rosetta is needed.
+
+## Bring your own disc
+
+**This repository contains source and tooling only.** No game executables,
+DLLs, disc images, textures, tracks, cars, audio, original icons, generated game
+C++, or compiled game applications are included. The translator must generate
+the game component privately from the user's own supported PC disc.
+
+The launcher is an integral part of the project: it validates and imports a
+CUE/BIN or ISO, prepares the installed data layout, generates and builds the
+private game component, then starts the game with the selected options. Future
+launcher packages contain the handwritten runtime and translator, never the
+generated game component. `tools/audit_release.py` checks this boundary.
+
+## Current status
+
+Tested locally on Apple M3 Pro: menus, loading and playing a Hometown race,
+3dfx rendering, Enhanced 2×, fullscreen switching, and launcher hide/return.
+The local prototype already has Original / Enhanced 2× / Enhanced 3× choices,
+fullscreen, remembered preferences, and disc import. Widescreen is disabled
+pending NFS III-specific camera and HUD work. Mouse menu navigation, audio,
+saves, other tracks/modes, controllers, and long sessions need further testing.
+
+The source-only launcher packaging workflow is in this repository; no downloadable
+release is published yet. The earlier private test app bundled locally generated
+game code and is deliberately excluded from this repository and release packages.
+
+Floating point uses the inherited runtime's double-precision model, rather than
+exact x87 80-bit arithmetic. The renderer does not implement every Glide effect.
+
+## Build from your own disc
+
+Requires an Apple Silicon Mac, macOS 15+, Apple's Command Line Tools, Python
+3.9+, CMake, SDL3, and the supported PC disc revision.
+
+```sh
+brew install cmake sdl3
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python tools/prepare_game_data.py --image '/path/to/NFS3.CUE' --library local
+```
+
+The importer prints the prepared `GameData` directory. Keep the CUE beside its
+referenced BIN. Single-track MODE1/2352 BINs and 2048-byte-sector ISOs are supported.
+The importer verifies the four original binaries before copying data, unpacks
+car archives, creates installation paths, and preserves an existing installation
+and its saves on repeat preparation. Original images are read only.
+
+Use the printed directory in the next steps:
+
+```sh
+.venv/bin/python tools/generate.py --game-root '/path/printed/by/importer/GameData'
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build build --parallel 6
+./build/nfs3hp '/path/printed/by/importer/GameData'
+```
+
+The generator refuses unsupported binary revisions and existing generated-output
+directories. Use `--output` with a new private directory when regenerating, then
+point CMake's `NFS3HP_GENERATED_ROOT` at it. Generated output and imported data are
+ignored by Git, including generated `.cpp` and `.h` files.
+
+Supported SHA-256 hashes:
+
+| File | SHA-256 |
+|---|---|
+| `NFS3.EXE` | `b390be67925b2ad0857fc67dd6431ce68be597253eaa47c30789dc885a19d51b` |
+| `EACSND.DLL` | `30288653eb2e0b59a3173530433a4adb8ea0dc66cdbc46aadf742dc53ab62b46` |
+| `SOFTTRIA.DLL` | `8ea15aac0a7095b7d750cd75bbc9095553b6f708d1b89ca807864294a1a12b02` |
+| `VOODOO2A.DLL` | `f65f00e6fa6a5a67e11ff38d661b3d493474d0e075c9183a7b244b1143cea88e` |
+
+## Launcher and packaging
+
+`launcher/Launcher.swift` is the native interface. `launcher/backend.py` handles
+disc validation/import, private compilation, launch settings, and build caching.
+Game data and saves live in `~/Library/Application Support/NFS3HP`, separately
+from NFS II SE. Game builds are versioned separately from saved data. The SwiftUI
+launcher hides while the game runs and returns after it quits.
+
+Options apply at launch. Graphics presets render geometry at 1×, 2×, or 3×;
+original textures retain their original detail. Window sizes use 55%, 70%, or
+85% of usable display height. Option–Return toggles fullscreen during play.
+
+To build an asset-free launcher package, first compile only the handwritten runtime:
+
+```sh
+cmake -S . -B build-runtime -DBUILD_GAME=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build build-runtime --parallel 6
+.venv/bin/python tools/package_macos.py --build build-runtime --sdl-prefix /path/to/SDL3-install --version 0.1.0-dev --build-id YOUR_SOURCE_BUILD_ID
+.venv/bin/python tools/audit_release.py --directory dist/nfs3hp-launcher-0.1.0-dev-macos-arm64
+```
+
+The SDL install prefix must contain `lib/libSDL3.0.dylib`, `include/SDL3`, and
+`share/licenses/SDL3/LICENSE.txt`. Use a distinct source build ID whenever the
+translator, runtime, or entry point changes; the launcher uses it to invalidate
+private compiled code without replacing saves. Packaging also bundles the pinned
+Capstone dependency, its notices, SDL headers, and an independently drawn fallback
+icon. Original disc artwork is extracted only into each user's private library.
+
+## Source boundaries and checks
+
+```sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tools/check_source_only.py
+```
+
+The source audit checks Git's actual staged bytes. It rejects local/generated
+directories, binaries, media, and embedded executable segment arrays. The CI template in `.github/source-checks.yml` repeats the audit and runs
+synthetic tests without a game disc when installed under `.github/workflows/`.
+It is kept as a template because the current GitHub connection lacks workflow-write permission. Keep `work/`, `outputs/`,
+`local/`, `generated/`, build directories, and packaged apps out of commits.
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for provenance and retained source notices.
+Upstream supplied no top-level license; this repository does not assign a new
+blanket license to inherited code.
