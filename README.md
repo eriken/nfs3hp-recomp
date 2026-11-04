@@ -138,7 +138,8 @@ blanket license to inherited code.
 
 ## Automated launcher builds
 
-Bump the root `VERSION` file (X.Y.Z) and push to `main` to build the launcher.
+Every push to `main` builds and checks the launcher and uploads the DMG as an
+Actions artifact. Change the root `VERSION` file (X.Y.Z) to publish a new release.
 The workflow uses GitHub’s macOS 15 Apple Silicon runner and also explicitly
 checks that the host is ARM64. SDL is built from the pinned source commit;
 only the handwritten runtime is compiled in CI. No game disc is supplied.
@@ -150,7 +151,8 @@ contents are audited again before upload. Duplicate version tags fail rather
 than replacing an existing release. Use a new version for each release.
 
 Actions → Apple Silicon launcher → Run workflow builds the current VERSION
-and retains artifacts for 30 days without creating a release. Builds require no
+and retains artifacts for 30 days. Leave **publish** unchecked for a build only;
+check it to explicitly publish the current version. Builds require no
 Apple secrets: apps are ad-hoc signed and are not notarized. Developer ID signing
 and notarization can be added when Apple credentials are available.
 

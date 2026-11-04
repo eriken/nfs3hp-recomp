@@ -2,7 +2,6 @@ name: Apple Silicon launcher
 on:
   push:
     branches: [main]
-    paths: [VERSION]
   workflow_dispatch:
     inputs:
       publish:
@@ -20,6 +19,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.publication.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +37,27 @@ jobs:
         run: |
           python3 tools/check_source_only.py
           python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Decide whether to publish
+        id: publication
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          publish=false
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            publish="${MANUAL_PUBLISH:-false}"
+          elif [[ "$EVENT_NAME" == push ]]; then
+            if [[ -z "$BEFORE" || "$BEFORE" =~ ^0+$ ]]; then
+              BEFORE="$(git hash-object -t tree /dev/null)"
+            fi
+            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- VERSION)"
+            if [[ "$changed" == VERSION ]]; then
+              publish=true
+            fi
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
       - name: Install build dependencies
         run: |
           brew install cmake
@@ -54,7 +75,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
