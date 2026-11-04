@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an game-free macOS ARM64 launcher distribution."""
+"""Build a game-free macOS ARM64 launcher distribution."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -47,7 +47,7 @@ def main():
          '--version', args.version, '--build-id', build_id])
     folder = ROOT / 'dist' / ('nfs3hp-launcher-' + args.version + '-macos-arm64')
     run([sys.executable, ROOT / 'tools/audit_release.py', '--directory', folder])
-    run([sys.executable, ROOT / tools/create_dmg.py, --directory, folder])
+    run([sys.executable, ROOT / 'tools/create_dmg.py', '--directory', folder])
 
-if __name__ == __main__:
+if __name__ == '__main__':
     main()
