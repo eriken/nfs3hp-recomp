@@ -1,27 +1,37 @@
 #pragma once
 #include <lib/winapp.h>
+#include <array>
 namespace win32 {
 void configureRaceWidescreen(unsigned margin);
 unsigned raceWidescreenMargin();
 bool isWidescreenRaceFrame();
 void endWidescreenRaceFrame();
-float widescreenDrawX(float x, float centerX, float centerY, float maxY);
-void selectRaceDrawCommand(WinApplication* app, unsigned command);
-class RaceDrawListHook {
+float widescreenDrawX(float x,float centerX,float centerY,float maxY);
+bool isWidescreenCockpitDraw();
+bool isWidescreenHudDraw();
+class RaceHudDrawHook {
 public:
-    RaceDrawListHook(WinApplication* app, x86::CPU& cpu);
-    ~RaceDrawListHook();
+ RaceHudDrawHook();
+ ~RaceHudDrawHook();
 private:
-    unsigned m_previousView;
+ bool m_previous;
 };
-// The supported executable establishes projection/clipping in sub_431e20.
-// Apply horizontal expansion after it returns, preserving both focal scales.
-class RaceProjectionHook {
+class CockpitDrawHook {
 public:
-    RaceProjectionHook(WinApplication* app, x86::CPU& cpu);
-    ~RaceProjectionHook();
+ CockpitDrawHook();
+ ~CockpitDrawHook();
 private:
-    WinApplication* m_app;
-    bool m_primary;
+ bool m_previous;
+};
+void correctRaceFocalScale(WinApplication* app);
+class RaceViewportHook {
+public:
+ RaceViewportHook(WinApplication* app,x86::CPU& cpu);
+ ~RaceViewportHook();
+private:
+ WinApplication* m_app;
+ unsigned m_address, m_screenWidth=0;
+ std::array<unsigned,8> m_original{};
+ bool m_changed=false,m_primary=false;
 };
 }

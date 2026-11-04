@@ -4,6 +4,11 @@ on:
     branches: [main]
     paths: [VERSION]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the current VERSION as a GitHub release
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -49,20 +54,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   release:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: nfs3hp-launcher-${{ needs.build.outputs.version }}-macos-arm64
           path: dist
-      - name: Publish experimental release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh release create "v$VERSION" dist/*.dmg dist/*.dmg.sha256 --target "$GITHUB_SHA" --title "NFS III Launcher $VERSION — Apple Silicon" --prerelease --notes "Experimental Apple Silicon build. Requires macOS 15+ and Apple Command Line Tools. Supply your own supported NFS III PC disc image. Ad-hoc signed; not notarized."
+          notes=(--generate-notes)
+          if test -f "releases/$VERSION.md"; then
+            notes=(--notes-file "releases/$VERSION.md")
+          fi
+          gh release create "v$VERSION" dist/*.dmg dist/*.dmg.sha256 --target "$GITHUB_SHA" --title "NFS III Launcher $VERSION — Apple Silicon" "${notes[@]}"

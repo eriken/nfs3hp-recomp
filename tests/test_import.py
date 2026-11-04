@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from launcher import backend
 from tools.check_source_only import violation
-from tools.generate import generate
+from tools.generate import generate, install_widescreen_hooks
 
 
 def record(sector, size, name, directory=False):
@@ -108,6 +108,38 @@ class DiscTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Missing or unsupported'):
                 generate(root, root/'output')
             self.assertFalse((root/'output').exists())
+
+
+class HookTests(unittest.TestCase):
+    addresses = ('4bed20', '4becd0', '4bed50', '4dbde0', '489240', '482b00')
+
+    def source(self, addresses):
+        return '\n'.join('void Application::' + 'sub_' + address +
+                         '(WinApplication* app, x86::CPU& cpu)\n{\n}\n' for address in addresses)
+
+    def test_hooks_cover_each_supported_camera_and_draw_layer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root/'synthetic.cpp'
+            source.write_text(self.source(self.addresses))
+            install_widescreen_hooks(root)
+            text = source.read_text()
+            self.assertEqual(text.count('RaceViewportHook viewport'), 3)
+            self.assertEqual(text.count('CockpitDrawHook cockpit'), 1)
+            self.assertEqual(text.count('RaceHudDrawHook hud'), 1)
+            self.assertEqual(text.count('correctRaceFocalScale(app)'), 1)
+            self.assertEqual(text.count('#include <lib/widescreen.h>'), 1)
+
+    def test_missing_or_duplicate_target_leaves_all_sources_untouched(self):
+        for addresses in (self.addresses[:-1], self.addresses + self.addresses[:1]):
+            with self.subTest(addresses=addresses), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root/'synthetic.cpp'
+                original = self.source(addresses)
+                source.write_text(original)
+                with self.assertRaisesRegex(ValueError, 'Unsupported widescreen hook target'):
+                    install_widescreen_hooks(root)
+                self.assertEqual(source.read_text(), original)
 
 
 class BoundaryTests(unittest.TestCase):

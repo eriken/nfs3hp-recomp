@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <string>
 
 #define WM_KEYDOWN  0x0100
 #define WM_KEYUP    0x0101
@@ -107,20 +108,22 @@ static void sizeWindowForDisplay(SDL_Window* window, int baseWidth, int baseHeig
 
 Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
     :   m_window(onMainThread([&] {
+        const auto windowTitle = std::string(title) + " — " + NFS3HP_VERSION;
         const char* wide=SDL_getenv("NFS2SEA_WIDESCREEN");
         if (wide && std::strcmp(wide,"1")==0) {
             if (const auto* mode=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay()))
                 w=std::max(w,int(std::lround(double(h)*mode->w/mode->h)));
         }
         if (s_glideWindow) {
-            SDL_SetWindowTitle(s_glideWindow, title);
+            updateGameDockIcon(SDL_getenv("NFS2SEA_DOCK_ICON"));
+            SDL_SetWindowTitle(s_glideWindow, windowTitle.c_str());
             SDL_SetWindowSize(s_glideWindow, w, h);
             sizeWindowForDisplay(s_glideWindow, w, h);
             SDL_RaiseWindow(s_glideWindow);
             SDL_Log("Reusing Glide window for game menus: %s", title);
             return s_glideWindow;
         }
-        SDL_Window* created = SDL_CreateWindow(title, w, h, SDL_WINDOW_RESIZABLE|SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        SDL_Window* created = SDL_CreateWindow(windowTitle.c_str(), w, h, SDL_WINDOW_RESIZABLE|SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (created) {
             sizeWindowForDisplay(created, w, h);
             if (const char* iconPath = SDL_getenv("NFS2SEA_ICON")) {
@@ -129,6 +132,8 @@ Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
                     SDL_DestroySurface(icon);
                 }
             }
+            // Use the PNG directly in AppKit to retain the disc icon's alpha.
+            updateGameDockIcon(SDL_getenv("NFS2SEA_DOCK_ICON"));
             const char* fullscreen = SDL_getenv("NFS2SEA_FULLSCREEN");
             if (fullscreen && std::strcmp(fullscreen, "1") == 0) SDL_SetWindowFullscreen(created, true);
             SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_RAISED, "1");

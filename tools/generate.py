@@ -13,6 +13,25 @@ sys.path.insert(0, str(ROOT / 'disasm'))
 from launcher.backend import EXPECTED, find
 
 
+def install_widescreen_hooks(destination):
+    hooks = {address: '\n    win32::RaceViewportHook viewport(app, cpu);'
+             for address in ('4bed20', '4becd0', '4bed50')}
+    hooks['4dbde0'] = '\n    struct FocalCorrection { WinApplication* app; ~FocalCorrection() { win32::correctRaceFocalScale(app); } } focal{app};'
+    hooks['489240'] = '\n    win32::CockpitDrawHook cockpit;'
+    hooks['482b00'] = '\n    win32::RaceHudDrawHook hud;'
+    sources = {p: p.read_text() for p in destination.glob('*.cpp')}
+    for address, insertion in hooks.items():
+        signature = 'void Application::sub_'+address+'(WinApplication* app, x86::CPU& cpu)\n{'
+        matches = [p for p,t in sources.items() if signature in t]
+        if len(matches)!=1 or sources[matches[0]].count(signature)!=1:
+            raise ValueError('Unsupported widescreen hook target: '+address)
+        p=matches[0]
+        sources[p]=sources[p].replace(signature,signature+insertion,1)
+    for p,t in sources.items():
+        if t!=p.read_text():
+            p.write_text('#include <lib/widescreen.h>\n'+t)
+
+
 def generate(game_root, output):
     files = {}
     for name, expected in EXPECTED.items():
@@ -34,6 +53,7 @@ def generate(game_root, output):
         nfs3_config.generate(files)
     finally:
         os.chdir(previous)
+    install_widescreen_hooks(destination)
     names = sorted(str(p.relative_to(output)) for p in destination.iterdir() if p.suffix in ('.cpp', '.h'))
     (output / 'generation.json').write_text(json.dumps({'target': 'nfs3hp', 'inputs': EXPECTED, 'files': names}, indent=2) + '\n')
     print('Generated %d private source files.' % len(names))

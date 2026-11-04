@@ -50,7 +50,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func launch(renderScale: Int, fullscreen: Bool) {
+    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool) {
         guard let iso, !busy, let resources = Bundle.main.resourceURL else { return }
         busy = true
         error = nil
@@ -82,6 +82,7 @@ final class LauncherModel: ObservableObject {
                                   "--iso", iso.path, "--resources", resources.path,
                                   "--cache-root", library.path, "--render-scale", String((1...3).contains(renderScale) ? renderScale : 1)]
                 if fullscreen { task.arguments?.append("--fullscreen") }
+                if widescreen { task.arguments?.append("--widescreen") }
                 task.standardOutput = pipe
                 task.standardError = pipe
                 try task.run()
@@ -141,6 +142,7 @@ final class LauncherModel: ObservableObject {
 struct LauncherView: View {
     @AppStorage("fullscreen") private var fullscreen = false
     @AppStorage("renderScale") private var renderScale = 1
+    @AppStorage("widescreen") private var widescreen = false
     @StateObject private var model = LauncherModel()
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -172,8 +174,8 @@ struct LauncherView: View {
                 Text("Enhanced 3×").tag(3)
             }.disabled(model.busy)
             Toggle("Fullscreen", isOn: $fullscreen).disabled(model.busy)
-            Toggle("Widescreen races", isOn: .constant(false)).disabled(true)
-            Text("Widescreen support for NFS III is coming later. Races currently use 4:3.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Widescreen races", isOn: $widescreen).disabled(model.busy)
+            Text("Show more of the road at your display’s aspect ratio. Menus retain their original 4:3 layout.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Option–Return toggles fullscreen during play.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Higher settings sharpen 3D edges and use a larger window when fullscreen is off. Original textures and menu artwork retain their original detail.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -192,7 +194,7 @@ struct LauncherView: View {
                 }
                 Spacer()
                 if model.error != nil { Button("Open Log") { model.openLog() } }
-                Button("Launch") { model.launch(renderScale: renderScale, fullscreen: fullscreen) }
+                Button("Launch") { model.launch(renderScale: renderScale, fullscreen: fullscreen, widescreen: widescreen) }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.iso == nil || model.busy)
             }
@@ -207,8 +209,10 @@ struct LauncherView: View {
 
 @main
 struct NFS3HPLauncher: App {
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development"
+
     var body: some Scene {
-        Window("Need for Speed III", id: "launcher") { LauncherView() }
+        Window("Need for Speed III — \(version)", id: "launcher") { LauncherView() }
             .windowResizability(.contentSize)
     }
 }

@@ -39,10 +39,11 @@ def main():
     run(['cmake', '--install', work / 'sdl-build'])
     # Compile only handwritten runtime code. No game file is supplied to this build.
     runtime = work / 'runtime'
-    run(['cmake', '-S', ROOT, '-B', runtime, '-DBUILD_GAME=OFF',  '-DCMAKE_BUILD_TYPE=Release',
+    run(['cmake', '-S', ROOT, '-B', runtime, '-DBUILD_GAME=OFF', '-DNFS3HP_BUILD_TESTS=ON', '-DCMAKE_BUILD_TYPE=Release',
          '-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0',
          '-DCMAKE_PREFIX_PATH=' + str(sdl_prefix)])
     run(['cmake', '--build', runtime, '--parallel', '4'])
+    run(['ctest', '--test-dir', runtime, '--output-on-failure'])
     run([sys.executable, ROOT / 'tools/package_macos.py', '--build', runtime, '--sdl-prefix', sdl_prefix,
          '--version', args.version, '--build-id', build_id])
     folder = ROOT / 'dist' / ('nfs3hp-launcher-' + args.version + '-macos-arm64')

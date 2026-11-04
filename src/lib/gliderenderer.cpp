@@ -377,11 +377,11 @@ void GlideRenderer::clear(x86::reg32 color)
     glEnable(GL_SCISSOR_TEST);
     const unsigned margin=raceWidescreenMargin();
     const bool wide=isWidescreenRaceFrame();
-    const bool primary=m_clipRectangle[0]==0 && m_clipRectangle[2]==int(m_renderer->m_width);
+    const bool primary=m_clipRectangle[0]==0 && (m_clipRectangle[2]==int(m_renderer->m_width) || m_clipRectangle[2]==int(m_renderer->m_canvasWidth));
     // The game clears before it establishes this frame's camera. Clear the
     // full allocated width even while the preceding/menu frame is 4:3, or
     // stale near depth in the side areas will hide world geometry there.
-    const int clipX=primary ? 0 : m_clipRectangle[0]+int(wide && !primary ? margin*2 : margin);
+    const int clipX=primary ? 0 : m_clipRectangle[0]+int(wide ? 0 : margin);
     const int clipWidth=primary ? int(m_renderer->m_canvasWidth) : m_clipRectangle[2];
     glScissor(clipX*m_renderer->m_renderScale,m_clipRectangle[1]*m_renderer->m_renderScale,clipWidth*m_renderer->m_renderScale,m_clipRectangle[3]*m_renderer->m_renderScale);
     glClearColor(float(color >> 16 & 0xff)/255.0f, float(color >> 8 & 0xff)/255.0f, float(color >> 0 & 0xff)/255.0f, 0.0f);
@@ -400,9 +400,10 @@ void GlideRenderer::render(x86::reg32 buffer)
 
 void GlideRenderer::setClipWindow(x86::reg32 minX, x86::reg32 minY, x86::reg32 maxX, x86::reg32 maxY)
 {
-    const auto left = std::min(minX, m_renderer->m_width);
+    const auto width = isWidescreenRaceFrame() ? m_renderer->m_canvasWidth : m_renderer->m_width;
+    const auto left = std::min(minX, width);
     const auto top = std::min(minY, m_renderer->m_height);
-    const auto right = std::max(left, std::min(maxX, m_renderer->m_width));
+    const auto right = std::max(left, std::min(maxX, width));
     const auto bottom = std::max(top, std::min(maxY, m_renderer->m_height));
     const std::array<int, 4> rectangle{{int(left), int(top), int(right-left), int(bottom-top)}};
     if (rectangle == m_clipRectangle) return;
@@ -446,8 +447,8 @@ void GlideRenderer::submitPending()
         glEnable(GL_SCISSOR_TEST);
         const unsigned margin=raceWidescreenMargin();
     const bool wide=isWidescreenRaceFrame();
-    const bool primary=m_clipRectangle[0]==0 && m_clipRectangle[2]==int(m_renderer->m_width);
-    const int clipX=primary && wide ? 0 : m_clipRectangle[0]+int(wide && !primary ? margin*2 : margin);
+    const bool primary=m_clipRectangle[0]==0 && (m_clipRectangle[2]==int(m_renderer->m_width) || m_clipRectangle[2]==int(m_renderer->m_canvasWidth));
+    const int clipX=primary && wide ? 0 : m_clipRectangle[0]+int(wide ? 0 : margin);
     const int clipWidth=primary && wide ? int(m_renderer->m_canvasWidth) : m_clipRectangle[2];
     glScissor(clipX*m_renderer->m_renderScale,m_clipRectangle[1]*m_renderer->m_renderScale,clipWidth*m_renderer->m_renderScale,m_clipRectangle[3]*m_renderer->m_renderScale);
         flush();
@@ -754,8 +755,25 @@ void GlideRenderer::drawTriangle(const GrVertex* a, const GrVertex* b, const GrV
     const float centerX=(screenCoordinate(a->x)+screenCoordinate(b->x)+screenCoordinate(c->x))/3.f;
     const float centerY=(screenCoordinate(a->y)+screenCoordinate(b->y)+screenCoordinate(c->y))/3.f;
     const float maxY=std::max({screenCoordinate(a->y),screenCoordinate(b->y),screenCoordinate(c->y)});
+    const float minX=std::min({a->x,b->x,c->x}),maxX=std::max({a->x,b->x,c->x}),minY=std::min({a->y,b->y,c->y});
     const auto screenX=[&](const GrVertex* vertex) {
+        if(isWidescreenCockpitDraw()) return screenCoordinate(vertex->x)*(640.f+2*float(raceWidescreenMargin()))/640.f;
+        // NFS III draws its flat HUD at a fixed reciprocal depth of 65535/65536.
+        const bool screenOverlay = a->oow==b->oow && b->oow==c->oow && std::abs(a->oow-65535.f/65536.f)<0.0000001f;
+        if(isWidescreenRaceFrame() && !screenOverlay && !isWidescreenHudDraw()) return screenCoordinate(vertex->x);
+        if(isWidescreenHudDraw() && minY==0.f && maxY==48.f) {
+            const float margin=float(raceWidescreenMargin());
+            if(minX==0.f && maxX==219.f) return vertex->x*(219.f+margin)/219.f;
+            if(minX==419.f && maxX==640.f) return 640.f+2*margin-(640.f-vertex->x)*(221.f+margin)/221.f;
+        }
         return widescreenDrawX(screenCoordinate(vertex->x),centerX,centerY,maxY);
+    };
+    const auto screenY=[&](const GrVertex* vertex) {
+        const bool telemetryPanel = isWidescreenHudDraw() && a->oow>.99f && minY==0.f && maxY==48.f &&
+            ((minX==0.f && maxX==219.f) || (minX==419.f && maxX==640.f));
+        const bool telemetryText = isWidescreenHudDraw() && !isWidescreenCockpitDraw() &&
+            a->oow>.99f && maxY<=50.f && (centerX<219.f || centerX>419.f);
+        return screenCoordinate(vertex->y)*(telemetryPanel ? 1.5f : 1.f)+(telemetryText && !telemetryPanel ? 10.f : 0.f);
     };
     // Glide limits depth in hardware; XY/menu primitives may leave OOZ
     // outside that range, particularly while depth testing is disabled.
@@ -770,7 +788,7 @@ void GlideRenderer::drawTriangle(const GrVertex* a, const GrVertex* b, const GrV
         return std::isfinite(vertex->ooz) ? std::clamp(vertex->ooz, 0.f, 65535.f) : 0.f;
     };
     m_vertices[m_vertexCount].x = screenX(a);
-    m_vertices[m_vertexCount].y = screenCoordinate(a->y);
+    m_vertices[m_vertexCount].y = screenY(a);
     m_vertices[m_vertexCount].z = depth(a);
     m_vertices[m_vertexCount].color = (x86::reg8)(a->r)
                                     | (x86::reg8)(a->g) << 8
@@ -790,7 +808,7 @@ void GlideRenderer::drawTriangle(const GrVertex* a, const GrVertex* b, const GrV
     m_vertexCount++;
 
     m_vertices[m_vertexCount].x = screenX(b);
-    m_vertices[m_vertexCount].y = screenCoordinate(b->y);
+    m_vertices[m_vertexCount].y = screenY(b);
     m_vertices[m_vertexCount].z = depth(b);
     m_vertices[m_vertexCount].color = (x86::reg8)(b->r)
                                               | (x86::reg8)(b->g) << 8
@@ -810,7 +828,7 @@ void GlideRenderer::drawTriangle(const GrVertex* a, const GrVertex* b, const GrV
     m_vertexCount++;
 
     m_vertices[m_vertexCount].x = screenX(c);
-    m_vertices[m_vertexCount].y = screenCoordinate(c->y);
+    m_vertices[m_vertexCount].y = screenY(c);
     m_vertices[m_vertexCount].z = depth(c);
     m_vertices[m_vertexCount].color = (x86::reg8)(c->r)
                                               | (x86::reg8)(c->g) << 8

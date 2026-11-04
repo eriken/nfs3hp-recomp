@@ -27,12 +27,17 @@ generated game component. `tools/audit_release.py` checks this boundary.
 Tested locally on Apple M3 Pro: menus, loading and playing a Hometown race,
 3dfx rendering, Enhanced 2×, fullscreen switching, and launcher hide/return.
 The local prototype already has Original / Enhanced 2× / Enhanced 3× choices,
-fullscreen, remembered preferences, and disc import. Widescreen is disabled
-pending NFS III-specific camera and HUD work. Mouse menu navigation, audio,
+fullscreen, remembered preferences, and disc import. Optional widescreen races
+expand the horizontal camera view, fit the cockpit artwork to the wider screen,
+keep the mirror centered, and place the map and race list near the screen edges.
+The top telemetry panels extend to the mirror's bottom edge with padded text.
+Menus and the Escape overlay retain their original proportions. Widescreen has
+been checked locally in Hometown; other aspect ratios and split-screen need playtesting.
+Mouse menu navigation, audio,
 saves, other tracks/modes, controllers, and long sessions need further testing.
 
-The source-only launcher packaging workflow is in this repository; no downloadable
-release is published yet. The earlier private test app bundled locally generated
+Download the Apple Silicon DMG from [GitHub Releases](https://github.com/eriken/nfs3hp-recomp/releases).
+The earlier private test app bundled locally generated
 game code and is deliberately excluded from this repository and release packages.
 
 Floating point uses the inherited runtime's double-precision model, rather than
@@ -112,6 +117,14 @@ icon. Original disc artwork is extracted only into each user's private library.
 ```sh
 python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tools/check_source_only.py
+```
+
+The synthetic camera/HUD regression test uses blank guest memory and no game files:
+
+```sh
+cmake -S . -B build-runtime -DBUILD_GAME=OFF -DNFS3HP_BUILD_TESTS=ON
+cmake --build build-runtime --target widescreen_test
+ctest --test-dir build-runtime --output-on-failure
 ```
 
 The source audit checks Git's actual staged bytes. It rejects local/generated

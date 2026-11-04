@@ -289,6 +289,7 @@ def main():
     parser.add_argument('--cache-root', required=True, type=Path)
     parser.add_argument('--render-scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--fullscreen', action='store_true')
+    parser.add_argument('--widescreen', action='store_true')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
     args.cache_root.mkdir(exist_ok=True, parents=True)
@@ -302,11 +303,14 @@ def main():
                 status('Your game is ready.')
                 return 0
             env = dict(os.environ, NFS2SEA_RENDER_SCALE=str(args.render_scale),
-                       NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0', NFS2SEA_WIDESCREEN='0')
+                       NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0',
+                       NFS2SEA_WIDESCREEN='1' if args.widescreen else '0')
             env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
             if not args.fullscreen:
                 env['NFS2SEA_WINDOW_HEIGHT_PERCENT'] = ('55', '70', '85')[args.render_scale - 1]
             env['NFS2SEA_ICON'] = str(directory / 'Game.bmp')
+            dock_icon = directory / 'Game.png'
+            env['NFS2SEA_DOCK_ICON'] = str(dock_icon if dock_icon.is_file() else args.resources.resolve() / 'Launcher.png')
             build_game(directory, args.resources.resolve(), log)
             game = game_bundle(directory, args.resources.resolve(), log)
             status('Running Need for Speed III…')
