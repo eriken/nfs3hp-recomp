@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +49,35 @@ def install_idle_demo_hook(destination):
     path.write_text('#include <SDL3/SDL.h>\n' + source.replace(branch, condition, 1))
 
 
+def install_website_hook(destination):
+    # Both menu entries use this callback for the NFS Web Site button.
+    handler = re.compile(
+        r'(void Application::sub_452e60\(WinApplication\* app, x86::CPU& cpu\)\n)\{\n.*?\n^\}',
+        re.MULTILINE | re.DOTALL,
+    )
+    matches = []
+    for path in destination.glob('nfs3hp.*.cpp'):
+        source = path.read_text()
+        for match in handler.finditer(source):
+            matches.append((path, source, match))
+    if len(matches) != 1:
+        raise ValueError('Unsupported NFS Web Site menu callback.')
+    path, source, match = matches[0]
+    body = """{
+    NFS2_USE(app);
+    win32::onMainThread([] {
+        if (!SDL_OpenURL("https://nfs.fandom.com/wiki/Need_for_Speed_Wiki")) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not open the NFS website: %s", SDL_GetError());
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "NFS Web Site",
+                                     "Could not open the website in your default browser.", nullptr);
+        }
+    });
+    cpu.eax = 0;
+    cpu.esp += 4;
+}"""
+    path.write_text('#include <lib/mainthread.h>\n' + source[:match.end(1)] + body + source[match.end():])
+
+
 def generate(game_root, output):
     files = {}
     for name, expected in EXPECTED.items():
@@ -71,6 +101,7 @@ def generate(game_root, output):
         os.chdir(previous)
     install_widescreen_hooks(destination)
     install_idle_demo_hook(destination)
+    install_website_hook(destination)
     names = sorted(str(p.relative_to(output)) for p in destination.iterdir() if p.suffix in ('.cpp', '.h'))
     (output / 'generation.json').write_text(json.dumps({'target': 'nfs3hp', 'inputs': EXPECTED, 'files': names}, indent=2) + '\n')
     print('Generated %d private source files.' % len(names))
