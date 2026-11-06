@@ -1112,17 +1112,10 @@ BOOL SetEvent(WinApplication* app, x86::CPU& cpu,
               HANDLE hEvent)
 {
     NFS2_USE(cpu);
-    win32::Event* event = dynamic_cast<win32::Event*>(app->getResource(hEvent));
-    if (event)
-    {
-        event->set();
-        return 1;
-    }
-    else
-    {
-        NFS2_ASSERT(false);
-        return 0;
-    }
+    auto* event = dynamic_cast<Event*>(app->getResource(hEvent));
+    if (!event) return 0;
+    event->set();
+    return 1;
 }
 
 BOOL SetFileAttributesA(WinApplication* app, x86::CPU& cpu,
