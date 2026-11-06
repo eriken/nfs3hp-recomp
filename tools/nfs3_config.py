@@ -55,7 +55,8 @@ MERGE_ROUTINES = [(0x405740, 0x405791),
                   (0x420840, 0x420aac),
                   (0x420840, 0x420b53),]
 
-KNOWN_SUBROUTINES = [0x4ff3d0,]
+# IPX callback table points directly at this entry after a neighboring routine.
+KNOWN_SUBROUTINES = [0x4f5fd0, 0x4ff3d0]
 
 SKIP_INSTRUCTIONS = [0x4a3aec]
 

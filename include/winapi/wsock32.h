@@ -63,11 +63,11 @@ struct WSADATA
 {
     WORD           wVersion;
     WORD           wHighVersion;
+    char           szDescription[WSADESCRIPTION_LEN + 1];
+    char           szSystemStatus[WSASYS_STATUS_LEN + 1];
     unsigned short iMaxSockets;
     unsigned short iMaxUdpDg;
     Packed<char>   lpVendorInfo;
-    char           szDescription[WSADESCRIPTION_LEN + 1];
-    char           szSystemStatus[WSASYS_STATUS_LEN + 1];
 };
 typedef WSADATA* LPWSADATA;
 struct hostent;

@@ -2,6 +2,7 @@
 #define LIB_SOCKET_H_
 
 #include <lib/winapp.h>
+#include <deque>
 
 namespace win32
 {
@@ -9,10 +10,16 @@ namespace win32
 class Socket : public GenericResource
 {
 public:
-    Socket();
+    explicit Socket(unsigned player);
     ~Socket();
 
-    x86::reg32 bind(x86::reg32 network, x86::reg64 node, x86::reg16 port);
+    int bind(x86::reg16 port);
+    int sendTo(const char* data, int size, x86::reg64 node, x86::reg16 port);
+    int receiveFrom(char* data, int size, x86::reg64& node, x86::reg16& port);
+    bool readable();
+    bool nonblocking = false;
+    bool isBound() const { return m_port != 0; }
+    static x86::reg64 playerNode(unsigned player);
     x86::reg32 getAddress() const { return m_address; }
     x86::reg64 getNode() const { return m_node; }
     x86::reg16 getPort() const { return m_port; }
@@ -22,9 +29,18 @@ public:
     static x86::reg32 netToA(WinApplication* app, x86::reg32 address);
 
 private:
-    x86::reg32 m_address;
+    int pollIncoming();
+
+    struct Packet {
+        x86::reg64 node;
+        x86::reg16 port;
+        std::vector<char> payload;
+    };
+    std::deque<Packet> m_incoming;
+    unsigned m_player;
+    x86::reg32 m_address = 0;
     x86::reg64 m_node;
-    x86::reg16 m_port;
+    x86::reg16 m_port = 0;
 };
 
 }

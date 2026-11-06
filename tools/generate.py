@@ -78,6 +78,62 @@ def install_website_hook(destination):
     path.write_text('#include <lib/mainthread.h>\n' + source[:match.end(1)] + body + source[match.end():])
 
 
+def install_network_menu_hook(destination):
+    sources = {path: path.read_text() for path in destination.glob('nfs3hp.*.cpp')}
+
+    def replace_once(old, new, description, includes=''):
+        matches = [path for path, source in sources.items() if old in source]
+        if len(matches) != 1 or sources[matches[0]].count(old) != 1:
+            raise ValueError('Unsupported ' + description + '.')
+        path = matches[0]
+        sources[path] = includes + sources[path].replace(old, new, 1)
+        path.write_text(sources[path])
+
+    # The original browser probe clears the protocol list on failure.
+    call = ('    // 0049f12f  e85c060000             -call 0x49f790\n'
+            '    cpu.esp -= 4;\n'
+            '    sub_49f790(app, cpu);\n'
+            '    if (cpu.terminate) return;')
+    replace_once(call, '    cpu.eax = 1;', 'multiplayer menu browser probe')
+
+    # These call sites pass three ioctlsocket arguments to an inet_ntoa thunk.
+    thunk = ('    // 00533e50  ff25cc465300           -jmp dword ptr [0x5346cc]\n'
+             '    return app->dynamic_call(app->getMemory<x86::reg32>(5457612), cpu);')
+    handler = ('    win32::Wrapper<decltype(&win32::wsock32::ioctlsocket), '
+               '&win32::wsock32::ioctlsocket>::stdcall(app, cpu);')
+    replace_once(thunk, handler, 'Winsock ioctlsocket thunk',
+                 '#include <winapi/wrapper.h>\n#include <winapi/wsock32.h>\n')
+
+    # The original IPX handshake waits for a nonempty executable version.
+    # Supply the FileVersion string from the supported NFS3.EXE when the
+    # compatibility layer has not populated it.
+    version_load = '    // 004a6ced  be98e85500             -mov esi, 0x55e898'
+    version_fallback = '''    if (SDL_getenv("NFS3HP_IPX_PLAYER")) {
+        const x86::reg32 versionAddress = 0x55e898;
+        if (app->getMemory<char>(versionAddress) == 0) {
+            constexpr char fileVersion[] = "27, 2.0";
+            for (unsigned i = 0; i < sizeof(fileVersion); ++i)
+                app->getMemory<char>(versionAddress + i) = fileVersion[i];
+        }
+    }
+'''
+    replace_once(version_load, version_fallback + version_load, 'IPX version handshake')
+
+    # Let network and timer workers run while the game polls their results.
+    yield_to_worker = ('    app->unlockContext(cpu);\n'
+                       '    SDL_Delay(1);\n'
+                       '    app->lockContext(cpu);\n')
+    worker_waits = (
+        '004e773f', '0049e892', '0049e91f', '004a6d37',
+        '004a6ab0', '004a6b87',  # Race-start acknowledgements.
+    )
+    for address in worker_waits:
+        label = 'L_0x' + address + ':\n'
+        marker = '    // ' + address
+        replace_once(label + marker, label + yield_to_worker + marker,
+                     'multiplayer worker wait at ' + address)
+
+
 def generate(game_root, output):
     files = {}
     for name, expected in EXPECTED.items():
@@ -102,6 +158,7 @@ def generate(game_root, output):
     install_widescreen_hooks(destination)
     install_idle_demo_hook(destination)
     install_website_hook(destination)
+    install_network_menu_hook(destination)
     names = sorted(str(p.relative_to(output)) for p in destination.iterdir() if p.suffix in ('.cpp', '.h'))
     (output / 'generation.json').write_text(json.dumps({'target': 'nfs3hp', 'inputs': EXPECTED, 'files': names}, indent=2) + '\n')
     print('Generated %d private source files.' % len(names))
