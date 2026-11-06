@@ -50,7 +50,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool) {
+    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool, playIdleDemo: Bool) {
         guard let iso, !busy, let resources = Bundle.main.resourceURL else { return }
         busy = true
         error = nil
@@ -83,6 +83,7 @@ final class LauncherModel: ObservableObject {
                                   "--cache-root", library.path, "--render-scale", String((1...3).contains(renderScale) ? renderScale : 1)]
                 if fullscreen { task.arguments?.append("--fullscreen") }
                 if widescreen { task.arguments?.append("--widescreen") }
+                if !playIdleDemo { task.arguments?.append("--disable-idle-demo") }
                 task.standardOutput = pipe
                 task.standardError = pipe
                 try task.run()
@@ -143,6 +144,7 @@ struct LauncherView: View {
     @AppStorage("fullscreen") private var fullscreen = false
     @AppStorage("renderScale") private var renderScale = 1
     @AppStorage("widescreen") private var widescreen = false
+    @AppStorage("playIdleDemo") private var playIdleDemo = true
     @StateObject private var model = LauncherModel()
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -175,6 +177,7 @@ struct LauncherView: View {
             }.disabled(model.busy)
             Toggle("Fullscreen", isOn: $fullscreen).disabled(model.busy)
             Toggle("Widescreen races", isOn: $widescreen).disabled(model.busy)
+            Toggle("Play demo when idle", isOn: $playIdleDemo).disabled(model.busy)
             Text("Show more of the road at your display’s aspect ratio. Menus retain their original 4:3 layout.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Option–Return toggles fullscreen during play.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Higher settings sharpen 3D edges and use a larger window when fullscreen is off. Original textures and menu artwork retain their original detail.")
@@ -194,7 +197,10 @@ struct LauncherView: View {
                 }
                 Spacer()
                 if model.error != nil { Button("Open Log") { model.openLog() } }
-                Button("Launch") { model.launch(renderScale: renderScale, fullscreen: fullscreen, widescreen: widescreen) }
+                Button("Launch") {
+                    model.launch(renderScale: renderScale, fullscreen: fullscreen,
+                                 widescreen: widescreen, playIdleDemo: playIdleDemo)
+                }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.iso == nil || model.busy)
             }

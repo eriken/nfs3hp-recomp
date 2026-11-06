@@ -290,6 +290,7 @@ def main():
     parser.add_argument('--render-scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--widescreen', action='store_true')
+    parser.add_argument('--disable-idle-demo', action='store_true')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
     args.cache_root.mkdir(exist_ok=True, parents=True)
@@ -306,6 +307,9 @@ def main():
                        NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0',
                        NFS2SEA_WIDESCREEN='1' if args.widescreen else '0')
             env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
+            env.pop('NFS3HP_DISABLE_IDLE_DEMO', None)
+            if args.disable_idle_demo:
+                env['NFS3HP_DISABLE_IDLE_DEMO'] = '1'
             if not args.fullscreen:
                 env['NFS2SEA_WINDOW_HEIGHT_PERCENT'] = ('55', '70', '85')[args.render_scale - 1]
             env['NFS2SEA_ICON'] = str(directory / 'Game.bmp')

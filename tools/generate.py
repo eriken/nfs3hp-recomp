@@ -32,6 +32,22 @@ def install_widescreen_hooks(destination):
             p.write_text('#include <lib/widescreen.h>\n'+t)
 
 
+def install_idle_demo_hook(destination):
+    # The menu idle check branches here when its timer expires, before
+    # selecting an attract movie or restarting the menu sequence.
+    branch = ('    // 00496283  7d08                   -jge 0x49628d\n'
+              '    if (cpu.flags.sf == cpu.flags.of)')
+    matches = []
+    for path in destination.glob('nfs3hp.*.cpp'):
+        source = path.read_text()
+        matches.extend((path, source) for _ in range(source.count(branch)))
+    if len(matches) != 1:
+        raise ValueError('Unsupported menu idle demo branch.')
+    path, source = matches[0]
+    condition = branch[:-1] + ' && !SDL_getenv("NFS3HP_DISABLE_IDLE_DEMO"))'
+    path.write_text('#include <SDL3/SDL.h>\n' + source.replace(branch, condition, 1))
+
+
 def generate(game_root, output):
     files = {}
     for name, expected in EXPECTED.items():
@@ -54,6 +70,7 @@ def generate(game_root, output):
     finally:
         os.chdir(previous)
     install_widescreen_hooks(destination)
+    install_idle_demo_hook(destination)
     names = sorted(str(p.relative_to(output)) for p in destination.iterdir() if p.suffix in ('.cpp', '.h'))
     (output / 'generation.json').write_text(json.dumps({'target': 'nfs3hp', 'inputs': EXPECTED, 'files': names}, indent=2) + '\n')
     print('Generated %d private source files.' % len(names))
