@@ -33,6 +33,21 @@ def install_widescreen_hooks(destination):
             p.write_text('#include <lib/widescreen.h>\n'+t)
 
 
+def install_intro_hook(destination):
+    # Extend the game's existing -nomovie branch at startup only.
+    branch = ('    // 00473144  7523                   -jne 0x473169\n'
+              '    if (!cpu.flags.zf)')
+    matches = []
+    for path in destination.glob('nfs3hp.*.cpp'):
+        source = path.read_text()
+        matches.extend((path, source) for _ in range(source.count(branch)))
+    if len(matches) != 1:
+        raise ValueError('Unsupported startup movie branch.')
+    path, source = matches[0]
+    condition = branch[:-1] + ' || SDL_getenv("NFS3HP_DISABLE_INTRO"))'
+    path.write_text('#include <SDL3/SDL.h>\n' + source.replace(branch, condition, 1))
+
+
 def install_idle_demo_hook(destination):
     # The menu idle check branches here when its timer expires, before
     # selecting an attract movie or restarting the menu sequence.
@@ -196,6 +211,7 @@ def generate(game_root, output):
     finally:
         os.chdir(previous)
     install_widescreen_hooks(destination)
+    install_intro_hook(destination)
     install_idle_demo_hook(destination)
     install_website_hook(destination)
     install_network_menu_hook(destination)

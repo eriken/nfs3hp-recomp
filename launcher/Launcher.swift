@@ -50,7 +50,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool, playIdleDemo: Bool) {
+    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool, playIdleDemo: Bool, disableIntro: Bool) {
         guard let iso, !busy, let resources = Bundle.main.resourceURL else { return }
         busy = true
         error = nil
@@ -84,6 +84,7 @@ final class LauncherModel: ObservableObject {
                 if fullscreen { task.arguments?.append("--fullscreen") }
                 if widescreen { task.arguments?.append("--widescreen") }
                 if !playIdleDemo { task.arguments?.append("--disable-idle-demo") }
+                if disableIntro { task.arguments?.append("--disable-intro") }
                 task.standardOutput = pipe
                 task.standardError = pipe
                 try task.run()
@@ -144,6 +145,7 @@ struct LauncherView: View {
     @AppStorage("fullscreen") private var fullscreen = false
     @AppStorage("renderScale") private var renderScale = 1
     @AppStorage("widescreen") private var widescreen = false
+    @AppStorage("disableIntro") private var disableIntro = false
     @AppStorage("playIdleDemo") private var playIdleDemo = true
     @StateObject private var model = LauncherModel()
     var body: some View {
@@ -177,6 +179,7 @@ struct LauncherView: View {
             }.disabled(model.busy)
             Toggle("Fullscreen", isOn: $fullscreen).disabled(model.busy)
             Toggle("Widescreen races", isOn: $widescreen).disabled(model.busy)
+            Toggle("Disable intro on launch", isOn: $disableIntro).disabled(model.busy)
             Toggle("Play demo when idle", isOn: $playIdleDemo).disabled(model.busy)
             Text("Show more of the road at your display’s aspect ratio. Menus retain their original 4:3 layout.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Option–Return toggles fullscreen during play.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -199,7 +202,7 @@ struct LauncherView: View {
                 if model.error != nil { Button("Open Log") { model.openLog() } }
                 Button("Launch") {
                     model.launch(renderScale: renderScale, fullscreen: fullscreen,
-                                 widescreen: widescreen, playIdleDemo: playIdleDemo)
+                                 widescreen: widescreen, playIdleDemo: playIdleDemo, disableIntro: disableIntro)
                 }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.iso == nil || model.busy)

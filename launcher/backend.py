@@ -290,6 +290,7 @@ def main():
     parser.add_argument('--render-scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--widescreen', action='store_true')
+    parser.add_argument('--disable-intro', action='store_true')
     parser.add_argument('--disable-idle-demo', action='store_true')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
@@ -310,6 +311,9 @@ def main():
             env.setdefault('NFS3HP_TCP_LOOPBACK', '1')
             env.setdefault('NFS3HP_IPX_PLAYER', '1')
             env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
+            env.pop('NFS3HP_DISABLE_INTRO', None)
+            if args.disable_intro:
+                env['NFS3HP_DISABLE_INTRO'] = '1'
             env.pop('NFS3HP_DISABLE_IDLE_DEMO', None)
             if args.disable_idle_demo:
                 env['NFS3HP_DISABLE_IDLE_DEMO'] = '1'
