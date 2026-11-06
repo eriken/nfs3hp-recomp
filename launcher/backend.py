@@ -306,6 +306,9 @@ def main():
             env = dict(os.environ, NFS2SEA_RENDER_SCALE=str(args.render_scale),
                        NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0',
                        NFS2SEA_WIDESCREEN='1' if args.widescreen else '0')
+            # Enable both multiplayer protocols on loopback by default.
+            env.setdefault('NFS3HP_TCP_LOOPBACK', '1')
+            env.setdefault('NFS3HP_IPX_PLAYER', '1')
             env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
             env.pop('NFS3HP_DISABLE_IDLE_DEMO', None)
             if args.disable_idle_demo:
