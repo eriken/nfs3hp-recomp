@@ -125,6 +125,8 @@ Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
         }
         SDL_Window* created = SDL_CreateWindow(windowTitle.c_str(), w, h, SDL_WINDOW_RESIZABLE|SDL_WINDOW_OPENGL|SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (created) {
+            // SDL 3 requires explicit text input for the guest's WM_CHAR events.
+            if (SDL_getenv("NFS3HP_TCP_LOOPBACK")) SDL_StartTextInput(created);
             sizeWindowForDisplay(created, w, h);
             if (const char* iconPath = SDL_getenv("NFS2SEA_ICON")) {
                 if (auto* icon = SDL_LoadBMP(iconPath)) {

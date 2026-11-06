@@ -323,8 +323,8 @@ int GetSystemMetrics(WinApplication* app, x86::CPU& cpu,
         return 800;
     case 1: //SM_CYSCREEN
         return 600;
-    case 63: // SM_NETWORK. The game's native Windows network probe is unavailable.
-        return 0;
+    case 63: // SM_NETWORK
+        return SDL_getenv("NFS3HP_TCP_LOOPBACK") ? 1 : 0;
     default:
         NFS2_ASSERT(false);
         return 0;

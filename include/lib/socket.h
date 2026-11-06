@@ -13,6 +13,18 @@ public:
     explicit Socket(unsigned player);
     ~Socket();
 
+    static Socket* openTcp(int& error);
+    bool isTcp() const { return m_fd >= 0; }
+    int tcpBind(x86::reg16 port);
+    int tcpName(x86::reg32& ip, x86::reg16& port);
+    int tcpConnect(x86::reg32 address, x86::reg16 port);
+    int tcpListen(int backlog);
+    Socket* tcpAccept(x86::reg32& ip, x86::reg16& port, int& error);
+    int tcpShutdown(int how);
+    int tcpTransfer(char* receive, const char* send, int size, bool reading, bool peek);
+    int tcpOption(int level, int name, int value);
+    bool tcpReady(unsigned kind) const;
+
     int bind(x86::reg16 port);
     int sendTo(const char* data, int size, x86::reg64 node, x86::reg16 port);
     int receiveFrom(char* data, int size, x86::reg64& node, x86::reg16& port);
@@ -26,9 +38,13 @@ public:
 
     static void init();
     static void fini();
+    static x86::reg32 parseIPv4(const char* address);
     static x86::reg32 netToA(WinApplication* app, x86::reg32 address);
 
 private:
+    enum class Transport { Tcp };
+    Socket(int fd, Transport);
+    int m_fd = -1;
     int pollIncoming();
 
     struct Packet {

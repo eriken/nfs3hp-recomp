@@ -8,6 +8,9 @@
 namespace win32 { namespace wsock32
 {
 
+static constexpr int tcpFamily = 2;
+static constexpr int tcpAddressSize = 16;
+static constexpr x86::reg32 loopbackAddress = 0x0100007f;
 static constexpr int ipxFamily = 6;
 static constexpr int ipxProtocol = 1000;
 static constexpr int ipxAddressSize = 14;
@@ -32,6 +35,14 @@ static int socketResult(int result)
     if (result >= 0) return result;
     switch (-result) {
     case EAGAIN: return socketError(10035); // WSAEWOULDBLOCK
+    case EINPROGRESS: return socketError(10035);
+    case EALREADY: return socketError(10037);
+    case EISCONN: return socketError(10056);
+    case ENOTCONN: return socketError(10057);
+    case ECONNREFUSED: return socketError(10061);
+    case EPIPE: return socketError(10058);
+    case ECONNRESET: return socketError(10054);
+    case ENOPROTOOPT: return socketError(10042);
     case EINVAL: return socketError(10022);
     case EADDRINUSE: return socketError(10048);
     case EMSGSIZE: return socketError(10040);
@@ -51,6 +62,14 @@ static void writeIpxAddress(sockaddr* name, x86::reg32 network, x86::reg64 node,
     std::memcpy(name->sa_data, &network, 4);
     std::memcpy(name->sa_data + 4, &node, 6);
     std::memcpy(name->sa_data + 10, &port, 2);
+}
+
+static void writeTcpAddress(sockaddr* name, x86::reg32 ip, x86::reg16 port)
+{
+    *name = {};
+    name->sa_family = tcpFamily;
+    std::memcpy(name->sa_data, &port, sizeof(port));
+    std::memcpy(name->sa_data + 2, &ip, sizeof(ip));
 }
 
 enum SocketLevel
@@ -142,7 +161,9 @@ int select(WinApplication* app, x86::CPU& cpu, int nfds,
                 const SOCKET handle = set->fd_array[j];
                 auto* socket = socketResource(app, handle);
                 if (!socket) return socketError(10038);
-                if ((i == 0 && socket->readable()) || (i == 1 && socket->isBound())) {
+                const bool isReady = socket->isTcp() ? socket->tcpReady(i)
+                    : (i == 0 && socket->readable()) || (i == 1 && socket->isBound());
+                if (isReady) {
                     ready[i].fd_array[ready[i].fd_count++] = handle;
                     ++count;
                 }
@@ -167,6 +188,7 @@ int sendto(WinApplication* app, x86::CPU& cpu, SOCKET s, const char* buf, int le
     NFS2_USE(cpu);
     auto* socket = socketResource(app, s);
     if (!socket) return socketError(10038);
+    if (socket->isTcp()) return socketError(10045);
     if (!to || tolen < ipxAddressSize || (!buf && len)) return socketError(10014);
     if (to->sa_family != ipxFamily) return socketError(10047);
     if (flags || len < 0) return socketError(10022);
@@ -184,6 +206,16 @@ int getsockname(WinApplication* app, x86::CPU& cpu,
     auto* socket = socketResource(app, s);
     if (!socket) return socketError(10038);
     if (!name || !namelen || *namelen < ipxAddressSize) return socketError(10014);
+    if (socket->isTcp()) {
+        if (*namelen < tcpAddressSize) return socketError(10014);
+        x86::reg16 port;
+        x86::reg32 ip;
+        const int result = socket->tcpName(ip, port);
+        if (result < 0) return socketResult(result);
+        writeTcpAddress(name, ip, port);
+        *namelen = tcpAddressSize;
+        return 0;
+    }
     if (!socket->isBound()) return socketError(10022);
     writeIpxAddress(name, socket->getAddress(), socket->getNode(), socket->getPort());
     *namelen = ipxAddressSize;
@@ -197,6 +229,13 @@ int bind(WinApplication* app, x86::CPU& cpu,
     auto* socket = socketResource(app, s);
     if (!socket) return socketError(10038);
     if (!name || namelen < ipxAddressSize) return socketError(10014);
+    if (socket->isTcp()) {
+        if (namelen < tcpAddressSize) return socketError(10014);
+        if (name->sa_family != tcpFamily) return socketError(10047);
+        x86::reg16 port;
+        std::memcpy(&port, name->sa_data, sizeof(port));
+        return socketResult(socket->tcpBind(port));
+    }
     if (name->sa_family != ipxFamily) return socketError(10047);
     x86::reg16 port;
     std::memcpy(&port, name->sa_data + 10, 2);
@@ -221,9 +260,7 @@ unsigned long inet_addr(WinApplication* app, x86::CPU& cpu, const char *cp)
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(cp);
-    NFS2_ASSERT(false);
-    return -1;
+    return Socket::parseIPv4(cp);
 }
 
 Packed<char> inet_ntoa(WinApplication* app, x86::CPU& cpu, x86::reg32 in)
@@ -237,18 +274,24 @@ int gethostname(WinApplication* app, x86::CPU& cpu, char *name, int namelen)
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(name);
-    NFS2_USE(namelen);
-    NFS2_ASSERT(false);
-    return -1;
+    constexpr char localName[] = "localhost";
+    if (!name || namelen < int(sizeof(localName))) return socketError(10014);
+    std::memcpy(name, localName, sizeof(localName));
+    return 0;
 }
 
 int setsockopt(WinApplication* app, x86::CPU& cpu,
                SOCKET s, int level, int optname, const char *optval, int optlen)
 {
     NFS2_USE(cpu);
-    if (!socketResource(app, s)) return socketError(10038);
+    auto* socket = socketResource(app, s);
+    if (!socket) return socketError(10038);
     if (!optval || optlen < 4) return socketError(10014);
+    if (socket->isTcp()) {
+        int value;
+        std::memcpy(&value, optval, sizeof(value));
+        return socketResult(socket->tcpOption(level, optname, value));
+    }
     // Loopback sends use unicast UDP even for guest IPX broadcasts.
     if (level == SOL_SOCKET && optname == SO_BROADCAST) return 0;
     if ((level == SOL_SOCKET || level == ipxProtocol) && optname == IPX_RECEIVE_BROADCAST)
@@ -267,6 +310,12 @@ int closesocket(WinApplication* app, x86::CPU& cpu, SOCKET s)
 SOCKET socket(WinApplication* app, x86::CPU& cpu, int af, int type, int protocol)
 {
     NFS2_USE(cpu);
+    if (SDL_getenv("NFS3HP_TCP_LOOPBACK") && af == tcpFamily && type == 1 &&
+        (protocol == 0 || protocol == 6)) {
+        int error;
+        auto* tcp = Socket::openTcp(error);
+        return tcp ? app->allocateResource(tcp) : SOCKET(socketResult(error));
+    }
     if (af != ipxFamily || type != 2 || protocol != ipxProtocol)
         return SOCKET(socketError(10043));
     const unsigned player = loopbackPlayer();
@@ -286,7 +335,7 @@ int WSAStartup(WinApplication* app, x86::CPU& cpu, WORD wVersionRequired, LPWSAD
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    if (!loopbackPlayer()) return 10091; // WSASYSNOTREADY
+    if (!loopbackPlayer() && !SDL_getenv("NFS3HP_TCP_LOOPBACK")) return 10091; // WSASYSNOTREADY
     if (!lpWSAData) return 10014;
     if (wVersionRequired != 0x0101) return 10092;
     lpWSAData->lpVendorInfo = Packed<char>();
@@ -309,6 +358,7 @@ int recvfrom(WinApplication* app, x86::CPU& cpu, SOCKET s, char* buf, int len,
     while (!cpu.terminate) {
         auto* socket = socketResource(app, s);
         if (!socket) return socketError(10038);
+        if (socket->isTcp()) return socketError(10045);
         x86::reg64 node = 0;
         x86::reg16 port = 0;
         const int result = socket->receiveFrom(buf, len, node, port);
@@ -328,11 +378,33 @@ int recvfrom(WinApplication* app, x86::CPU& cpu, SOCKET s, char* buf, int len,
 
 Packed<hostent> gethostbyname(WinApplication* app, x86::CPU& cpu, const char *name)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(name);
-    NFS2_ASSERT(false);
-    return Packed<hostent>();
+    if (!name || std::strcmp(name, "localhost") != 0) {
+        socketError(11001); // WSAHOST_NOT_FOUND
+        return Packed<hostent>();
+    }
+    // Store Winsock's 32-bit pointers in guest memory.
+    const x86::reg32 base = Socket::netToA(app, loopbackAddress) + 32;
+    struct LocalHostEntry {
+        x86::reg32 name;
+        x86::reg32 aliases;
+        x86::reg16 family;
+        x86::reg16 length;
+        x86::reg32 addresses;
+        x86::reg32 addressList[2];
+        x86::reg32 address;
+        char hostname[10];
+    };
+    const LocalHostEntry entry{
+        base + x86::reg32(offsetof(LocalHostEntry, hostname)),
+        base + x86::reg32(offsetof(LocalHostEntry, addressList) + sizeof(x86::reg32)),
+        tcpFamily, 4,
+        base + x86::reg32(offsetof(LocalHostEntry, addressList)),
+        {base + x86::reg32(offsetof(LocalHostEntry, address)), 0},
+        loopbackAddress, "localhost"
+    };
+    app->getMemory<LocalHostEntry>(base) = entry;
+    return Packed<hostent>(base);
 }
 
 int ioctlsocket(WinApplication* app, x86::CPU& cpu, SOCKET s,
@@ -349,46 +421,50 @@ int ioctlsocket(WinApplication* app, x86::CPU& cpu, SOCKET s,
 
 int listen(WinApplication* app, x86::CPU& cpu, SOCKET s, int backlog)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(backlog);
-    NFS2_ASSERT(false);
-    return -1;
+    auto* socket = socketResource(app, s);
+    return socket && socket->isTcp() ? socketResult(socket->tcpListen(backlog)) : socketError(10038);
 }
 
 int shutdown(WinApplication* app, x86::CPU& cpu, SOCKET s, int how)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(how);
-    NFS2_ASSERT(false);
-    return -1;
+    auto* socket = socketResource(app, s);
+    return socket && socket->isTcp() ? socketResult(socket->tcpShutdown(how)) : socketError(10038);
 }
 
 int connect(WinApplication* app, x86::CPU& cpu, SOCKET s,
             const sockaddr *name, int namelen)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(name);
-    NFS2_USE(namelen);
-    NFS2_ASSERT(false);
-    return -1;
+    auto* socket = socketResource(app, s);
+    if (!socket || !socket->isTcp()) return socketError(10038);
+    if (!name || namelen < tcpAddressSize) return socketError(10014);
+    if (name->sa_family != tcpFamily) return socketError(10047);
+    x86::reg16 port;
+    x86::reg32 address;
+    std::memcpy(&port, name->sa_data, sizeof(port));
+    std::memcpy(&address, name->sa_data + 2, sizeof(address));
+    return socketResult(socket->tcpConnect(address, port));
 }
 
 SOCKET accept(WinApplication* app, x86::CPU& cpu, SOCKET s,
               sockaddr *addr, int* addrlen)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(addr);
-    NFS2_USE(addrlen);
-    NFS2_ASSERT(false);
-    return -1;
+    auto* socket = socketResource(app, s);
+    if (!socket || !socket->isTcp()) return SOCKET(socketError(10038));
+    if (addr && (!addrlen || *addrlen < tcpAddressSize)) return SOCKET(socketError(10014));
+    x86::reg16 port;
+    int error;
+    x86::reg32 ip;
+    auto* accepted = socket->tcpAccept(ip, port, error);
+    if (!accepted) return SOCKET(socketResult(error));
+    if (addr) {
+        writeTcpAddress(addr, ip, port);
+        *addrlen = tcpAddressSize;
+    }
+    return app->allocateResource(accepted);
 }
 
 int __WSAFDIsSet(WinApplication* app, x86::CPU& cpu, SOCKET fd, fd_set* set)
@@ -402,28 +478,32 @@ int __WSAFDIsSet(WinApplication* app, x86::CPU& cpu, SOCKET fd, fd_set* set)
     return 0;
 }
 
+static int transferTcp(WinApplication* app, x86::CPU& cpu, SOCKET s,
+                       char* receive, const char* send, int len, int flags, bool reading)
+{
+    constexpr int msgPeek = 2;
+    if ((flags && (!reading || flags != msgPeek)) || len < 0) return socketError(10022);
+    if (len && !receive && !send) return socketError(10014);
+    while (!cpu.terminate) {
+        auto* socket = socketResource(app, s);
+        if (!socket || !socket->isTcp()) return socketError(10038);
+        const int result = socket->tcpTransfer(receive, send, len, reading, flags == msgPeek);
+        if (result != -EAGAIN || socket->nonblocking) return socketResult(result);
+        app->unlockContext(cpu);
+        SDL_Delay(1);
+        app->lockContext(cpu);
+    }
+    return socketError(10004);
+}
+
 int send(WinApplication* app, x86::CPU& cpu, SOCKET s, const char* buf, int len, int flags)
 {
-    NFS2_USE(app);
-    NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(buf);
-    NFS2_USE(len);
-    NFS2_USE(flags);
-    NFS2_ASSERT(false);
-    return -1;
+    return transferTcp(app, cpu, s, nullptr, buf, len, flags, false);
 }
 
 int recv(WinApplication* app, x86::CPU& cpu, SOCKET s, char* buf, int len, int flags)
 {
-    NFS2_USE(app);
-    NFS2_USE(cpu);
-    NFS2_USE(s);
-    NFS2_USE(buf);
-    NFS2_USE(len);
-    NFS2_USE(flags);
-    NFS2_ASSERT(false);
-    return -1;
+    return transferTcp(app, cpu, s, buf, nullptr, len, flags, true);
 }
 
 int WSAGetLastError(WinApplication* app, x86::CPU& cpu)

@@ -96,6 +96,34 @@ def install_network_menu_hook(destination):
             '    if (cpu.terminate) return;')
     replace_once(call, '    cpu.eax = 1;', 'multiplayer menu browser probe')
 
+    # The original lazy TCP initialization is skipped once IPX is registered.
+    tcp_skip = ('    // 0049f171  753f                   -jne 0x49f1b2\n'
+                '    if (!cpu.flags.zf)')
+    replace_once(tcp_skip, tcp_skip.replace(
+        'if (!cpu.flags.zf)',
+        'if (!cpu.flags.zf && (!SDL_getenv("NFS3HP_TCP_LOOPBACK") || '
+        'app->getMemory<x86::reg32>(0x55e720) != 0))'
+    ), 'TCP protocol initialization')
+
+    # The join setup also creates a listener. Use an ephemeral port so
+    # it can initialize on the same machine as the host's port 1030.
+    join_port = ('    // 0049ea09  6806040000             -push 0x406\n'
+                 '    app->getMemory<x86::reg32>(cpu.esp-4) = 1030 /*0x406*/;')
+    replace_once(join_port, join_port.replace('= 1030 /*0x406*/;',
+        '= SDL_getenv("NFS3HP_TCP_LOOPBACK") ? 0 : 1030;'), 'TCP join listener port')
+
+    # The TCP transport asks Windows RAS for the local address. For a
+    # loopback session, fill its output buffer without loading rasapi32.dll.
+    local_address = 'void Application::sub_5150f0(WinApplication* app, x86::CPU& cpu)\n{\n'
+    local_lookup = '''    if (SDL_getenv("NFS3HP_TCP_LOOPBACK")) {
+        const char* address = SDL_getenv("NFS3HP_TCP_ADDRESS");
+        SDL_strlcpy(&app->getMemory<char>(cpu.eax), address ? address : "127.0.0.1", 16);
+        cpu.esp += 4;
+        return;
+    }
+'''
+    replace_once(local_address, local_address + local_lookup, 'TCP local address lookup')
+
     # These call sites pass three ioctlsocket arguments to an inet_ntoa thunk.
     thunk = ('    // 00533e50  ff25cc465300           -jmp dword ptr [0x5346cc]\n'
              '    return app->dynamic_call(app->getMemory<x86::reg32>(5457612), cpu);')
@@ -104,11 +132,22 @@ def install_network_menu_hook(destination):
     replace_once(thunk, handler, 'Winsock ioctlsocket thunk',
                  '#include <winapi/wrapper.h>\n#include <winapi/wsock32.h>\n')
 
+    # The TCP callers pass an IPv4 value to one thunk and a string to the
+    # other. Their import slots point at inet_addr and ioctlsocket instead.
+    for address, opcode, old_slot, old_index, new_index in (
+        ('00533df0', 'ff258c465300', '0x53468c', 5457548, 5457612),
+        ('00533dfc', 'ff2594465300', '0x534694', 5457556, 5457548),
+    ):
+        comment = f'    // {address}  {opcode}           -jmp dword ptr [{old_slot}]'
+        dispatch = '    return app->dynamic_call(app->getMemory<x86::reg32>({}), cpu);'
+        replace_once(comment + '\n' + dispatch.format(old_index),
+                     dispatch.format(new_index), 'TCP IPv4 thunk at ' + address)
+
     # The original IPX handshake waits for a nonempty executable version.
     # Supply the FileVersion string from the supported NFS3.EXE when the
     # compatibility layer has not populated it.
     version_load = '    // 004a6ced  be98e85500             -mov esi, 0x55e898'
-    version_fallback = '''    if (SDL_getenv("NFS3HP_IPX_PLAYER")) {
+    version_fallback = '''    if (SDL_getenv("NFS3HP_IPX_PLAYER") || SDL_getenv("NFS3HP_TCP_LOOPBACK")) {
         const x86::reg32 versionAddress = 0x55e898;
         if (app->getMemory<char>(versionAddress) == 0) {
             constexpr char fileVersion[] = "27, 2.0";
@@ -126,6 +165,7 @@ def install_network_menu_hook(destination):
     worker_waits = (
         '004e773f', '0049e892', '0049e91f', '004a6d37',
         '004a6ab0', '004a6b87',  # Race-start acknowledgements.
+        '004f6ee3',  # TCP connect completion.
     )
     for address in worker_waits:
         label = 'L_0x' + address + ':\n'
