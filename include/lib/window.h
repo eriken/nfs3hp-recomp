@@ -38,7 +38,15 @@ public:
     static x86::reg32 getMessageHandler();
 
 private:
+    unsigned setRaceDisplay(bool widescreen, unsigned renderScale);
+    void resizeForRaceDisplay();
+
     SDL_Window*     m_window;
+    bool m_widescreen = false;
+    unsigned m_raceAspectWidth = 640;
+    unsigned m_windowedAspectWidth = 640;
+    unsigned m_renderScale = 1;
+    unsigned m_windowedRenderScale = 1;
 };
 
 }

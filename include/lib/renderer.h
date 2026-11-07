@@ -26,7 +26,7 @@ public:
     void unlock(x86::reg32 index);
 
     void swap();
-    void setVideoMode(x86::reg32 w, x86::reg32 h, x86::reg32 bpp);
+    void setVideoMode(x86::reg32 w, x86::reg32 h, x86::reg32 bpp, bool widescreen = false, unsigned renderScale = 1);
     void updatePalette(x86::reg32 colorCount, const x86::reg32* colors);
     x86::reg32 getVideoMemorySize() const { return m_videoMemory->getBlockSize(); }
 
@@ -38,6 +38,7 @@ private: // friend class GlideRenderer
     void present();
     void setCurrent();
     void clearCurrent();
+    bool configureRaceDisplay(bool widescreen, unsigned renderScale);
 
 private:
     void update();

@@ -6,6 +6,7 @@
 #include <winapi/wrapper.h>
 #include <lib/library.h>
 #include <lib/renderer.h>
+#include <lib/renderquality.h>
 #include <lib/gliderenderer.h>
 #include <lib/window.h>
 #include <cmath>
@@ -19,6 +20,9 @@ namespace win32 { namespace glide2x
 
 static Renderer* s_renderer;
 static GlideRenderer* s_glideRenderer;
+
+// Saved Wide Screen option in the supported NFS III executable.
+static constexpr x86::reg32 s_widescreenOption = 0x6fbc4c;
 
 static const x86::reg32 GR_FOG_TABLE_SIZE   = 64;
 static const x86::reg32 MAX_NUM_SST         = 4;
@@ -489,7 +493,8 @@ static x86::reg32 grSstWinOpen(WinApplication* app, x86::CPU& cpu, HWND hWnd,
     }
     Window::reuseForGameWindows(window);
     s_renderer = new Renderer(app, window);
-    s_renderer->setVideoMode(width, height, 16);
+    s_renderer->setVideoMode(width, height, 16, app->getMemory<x86::reg32>(s_widescreenOption) != 0,
+                             gameRenderScale(app));
     app->allocateResource(s_renderer);
     s_glideRenderer = new GlideRenderer(s_renderer);
     app->allocateResource(s_glideRenderer);
@@ -593,8 +598,10 @@ static void grBufferClear(WinApplication* app, x86::CPU& cpu, GrColor_t color, G
 static void grBufferSwap(WinApplication* app, x86::CPU& cpu, x86::reg32 swapInterval)
 {
     NFS2_ASSERT(swapInterval == 1);
+    const bool widescreen = app->getMemory<x86::reg32>(s_widescreenOption) != 0;
+    const unsigned renderScale = gameRenderScale(app);
     app->unlockContext(cpu);
-    s_glideRenderer->swap();
+    s_glideRenderer->swap(widescreen, renderScale);
     app->lockContext(cpu);
 }
 

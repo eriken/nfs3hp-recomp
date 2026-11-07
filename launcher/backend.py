@@ -287,9 +287,7 @@ def main():
     parser.add_argument('--iso', required=True, type=Path)
     parser.add_argument('--resources', required=True, type=Path)
     parser.add_argument('--cache-root', required=True, type=Path)
-    parser.add_argument('--render-scale', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--fullscreen', action='store_true')
-    parser.add_argument('--widescreen', action='store_true')
     parser.add_argument('--disable-intro', action='store_true')
     parser.add_argument('--disable-idle-demo', action='store_true')
     parser.add_argument('--prepare-only', action='store_true')
@@ -304,21 +302,16 @@ def main():
             if args.prepare_only:
                 status('Your game is ready.')
                 return 0
-            env = dict(os.environ, NFS2SEA_RENDER_SCALE=str(args.render_scale),
-                       NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0',
-                       NFS2SEA_WIDESCREEN='1' if args.widescreen else '0')
+            env = dict(os.environ, NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0')
             # Enable both multiplayer protocols on loopback by default.
             env.setdefault('NFS3HP_TCP_LOOPBACK', '1')
             env.setdefault('NFS3HP_IPX_PLAYER', '1')
-            env.pop('NFS2SEA_WINDOW_HEIGHT_PERCENT', None)
             env.pop('NFS3HP_DISABLE_INTRO', None)
             if args.disable_intro:
                 env['NFS3HP_DISABLE_INTRO'] = '1'
             env.pop('NFS3HP_DISABLE_IDLE_DEMO', None)
             if args.disable_idle_demo:
                 env['NFS3HP_DISABLE_IDLE_DEMO'] = '1'
-            if not args.fullscreen:
-                env['NFS2SEA_WINDOW_HEIGHT_PERCENT'] = ('55', '70', '85')[args.render_scale - 1]
             env['NFS2SEA_ICON'] = str(directory / 'Game.bmp')
             dock_icon = directory / 'Game.png'
             env['NFS2SEA_DOCK_ICON'] = str(dock_icon if dock_icon.is_file() else args.resources.resolve() / 'Launcher.png')

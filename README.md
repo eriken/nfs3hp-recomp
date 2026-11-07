@@ -26,10 +26,10 @@ generated game component. `tools/audit_release.py` checks this boundary.
 
 Tested locally on Apple M3 Pro: menus, loading and playing a Hometown race,
 3dfx rendering, Enhanced 2×, fullscreen switching, and launcher hide/return.
-The local prototype already has Original / Enhanced 2× / Enhanced 3× choices,
-fullscreen, remembered preferences, and disc import. Optional widescreen races
-expand the horizontal camera view, fit the cockpit artwork to the wider screen,
-keep the mirror centered, and place the map and race list near the screen edges.
+The launcher provides fullscreen, remembered preferences, and
+disc import. In the game, enable **Wide Screen** under **Options → Graphics**
+at any render quality. This expands the horizontal race view, fits the cockpit artwork,
+keeps the mirror centered, and places the map and race list near the screen edges.
 The top telemetry panels extend to the mirror's bottom edge with padded text.
 Menus and the Escape overlay retain their original proportions. Widescreen has
 been checked locally in Hometown; other aspect ratios and split-screen need playtesting.
@@ -92,9 +92,12 @@ Game data and saves live in `~/Library/Application Support/NFS3HP`, separately
 from NFS II SE. Game builds are versioned separately from saved data. The SwiftUI
 launcher hides while the game runs and returns after it quits.
 
-Options apply at launch. Graphics presets render geometry at 1×, 2×, or 3×;
-original textures retain their original detail. Window sizes use 55%, 70%, or
-85% of usable display height. Option–Return toggles fullscreen during play.
+Choose fullscreen in the launcher, or press Option–Return to switch during play.
+In **Options → Graphics → Render Quality**, choose Original, Enhanced 2×, or
+Enhanced 3×. These presets render geometry at 1×, 2×, or 3× the game's 640×480
+base. In windowed mode, they also set the window to 55%, 70%, or 85% of usable
+display height. Wide Screen adds horizontal pixels. Original textures retain
+their original detail.
 
 To build an asset-free launcher package, first compile only the handwritten runtime:
 

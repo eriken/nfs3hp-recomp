@@ -28,9 +28,65 @@ def install_widescreen_hooks(destination):
             raise ValueError('Unsupported widescreen hook target: '+address)
         p=matches[0]
         sources[p]=sources[p].replace(signature,signature+insertion,1)
+    # The preference remains in guest memory for the menus and save files.
+    # Only the old letterbox layout, clearing and cockpit code should see Off.
+    for address in ('0048928c', '004be604', '004be901', '004be9a3'):
+        comparison = re.compile(
+            rf'(    // {address} [^\n]*\n    \{{\n        x86::reg32 tmp1 = )'
+            r'app->getMemory<x86::reg32>\(x86::reg32\(7322700\) /\* 0x6fbc4c \*/\);'
+        )
+        matches = [p for p, source in sources.items() for _ in comparison.finditer(source)]
+        if len(matches) != 1:
+            raise ValueError('Unsupported widescreen letterbox check: ' + address)
+        p = matches[0]
+        sources[p] = comparison.sub(r'\g<1>0;', sources[p], count=1)
     for p,t in sources.items():
         if t!=p.read_text():
             p.write_text('#include <lib/widescreen.h>\n'+t)
+
+
+def install_render_quality_hooks(destination):
+    sources = {p: p.read_text() for p in destination.glob('nfs3hp.*.cpp')}
+
+    def replace_once(old, new):
+        matches = [p for p, source in sources.items() for _ in range(source.count(old))]
+        if len(matches) != 1:
+            raise ValueError('Unsupported render quality hook: ' + old.splitlines()[0].strip())
+        path = matches[0]
+        sources[path] = sources[path].replace(old, new, 1)
+
+    # Replace the generated list after the game queries its video driver.
+    end_of_mode_list = '    // 004482e5  5d                     -pop ebp'
+    replace_once(end_of_mode_list, '    win32::buildRenderQualityMenu(app);\n' + end_of_mode_list)
+
+    # Restore the saved preset directly. The three menu entries now share
+    # a driver mode ID, so the original lookup would always select the first.
+    restore = (
+        '    // 00473279  a118bc6f00             -mov eax, dword ptr [0x6fbc18]\n'
+        '    cpu.eax = app->getMemory<x86::reg32>(x86::reg32(7322648) /* 0x6fbc18 */);\n'
+        '    // 0047327e  e8fdbb0400             -call 0x4bee80\n'
+        '    cpu.esp -= 4;\n'
+        '    sub_4bee80(app, cpu);\n'
+        '    if (cpu.terminate) return;\n'
+        '    // 00473283  e81851fdff             -call 0x4483a0\n'
+        '    cpu.esp -= 4;\n'
+        '    sub_4483a0(app, cpu);\n'
+        '    if (cpu.terminate) return;\n'
+    )
+    replace_once(restore, '    win32::loadRenderQuality(app);\n')
+
+    lookup = 'void Application::sub_4d1850(WinApplication* app, x86::CPU& cpu)\n{'
+    replace_once(lookup, lookup + '''
+    if (const auto text = win32::renderQualityMenuText(app, cpu.eax)) {
+        cpu.eax = text;
+        cpu.esp += 4;
+        return;
+    }
+'''.rstrip())
+
+    for path, source in sources.items():
+        if source != path.read_text():
+            path.write_text('#include <lib/renderquality.h>\n' + source)
 
 
 def install_intro_hook(destination):
@@ -211,6 +267,7 @@ def generate(game_root, output):
     finally:
         os.chdir(previous)
     install_widescreen_hooks(destination)
+    install_render_quality_hooks(destination)
     install_intro_hook(destination)
     install_idle_demo_hook(destination)
     install_website_hook(destination)

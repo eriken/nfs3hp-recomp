@@ -72,22 +72,16 @@ WindowClass::~WindowClass()
 {
 }
 
-// Window sizes use desktop points, independent of Retina/render scaling.
-static void sizeWindowForDisplay(SDL_Window* window, int baseWidth, int baseHeight)
+// Window sizes use desktop points. Each quality preset selects a target height.
+static bool sizeWindowForDisplay(SDL_Window* window, int baseWidth, int baseHeight, unsigned renderScale)
 {
-    const char* fullscreen = SDL_getenv("NFS2SEA_FULLSCREEN");
-    const char* preset = SDL_getenv("NFS2SEA_WINDOW_HEIGHT_PERCENT");
-    if (!window || !preset || (fullscreen && std::strcmp(fullscreen, "1") == 0) ||
-        (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)) return;
-    int percent = 0;
-    if (std::strcmp(preset, "55") == 0) percent = 55;
-    else if (std::strcmp(preset, "70") == 0) percent = 70;
-    else if (std::strcmp(preset, "85") == 0) percent = 85;
-    else return;
+    if (!window || (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) return false;
+    constexpr int heightPercentages[] = {55, 70, 85};
+    const int percent = heightPercentages[std::clamp(renderScale, 1u, 3u) - 1];
     SDL_DisplayID display = SDL_GetDisplayForWindow(window);
     if (!display) display = SDL_GetPrimaryDisplay();
     SDL_Rect usable;
-    if (!SDL_GetDisplayUsableBounds(display, &usable) || usable.w <= 0 || usable.h <= 0) return;
+    if (!SDL_GetDisplayUsableBounds(display, &usable) || usable.w <= 0 || usable.h <= 0) return false;
     int top = 0, left = 0, bottom = 0, right = 0;
     if (!SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right) || top == 0)
         top = 32; // Decorations may not yet exist immediately after creation.
@@ -99,26 +93,50 @@ static void sizeWindowForDisplay(SDL_Window* window, int baseWidth, int baseHeig
                                   double(availableHeight) / baseHeight});
     const int width = std::max(1, int(std::floor(baseWidth * scale)));
     const int height = std::max(1, int(std::floor(baseHeight * scale)));
-    SDL_SetWindowSize(window, width, height);
+    if (!SDL_SetWindowSize(window, width, height)) return false;
     SDL_SetWindowPosition(window, usable.x + (usable.w - width - left - right) / 2 + left,
                          usable.y + (usable.h - height - top - bottom) / 2 + top);
     SDL_Log("Windowed display preset %d%%: %dx%d points (usable %dx%d)",
             percent, width, height, usable.w, usable.h);
+    return true;
+}
+
+unsigned Window::setRaceDisplay(bool widescreen, unsigned renderScale)
+{
+    if (s_firstGameWindow && s_firstGameWindow != this && s_firstGameWindow->m_window == m_window)
+        return s_firstGameWindow->setRaceDisplay(widescreen, renderScale);
+    if (m_widescreen == widescreen && m_renderScale == renderScale) return m_raceAspectWidth;
+    m_renderScale = renderScale;
+    if (m_widescreen != widescreen) {
+        m_widescreen = widescreen;
+        m_raceAspectWidth = 640;
+        if (widescreen) {
+            SDL_DisplayID display = SDL_GetDisplayForWindow(m_window);
+            if (!display) display = SDL_GetPrimaryDisplay();
+            if (const auto* mode = SDL_GetCurrentDisplayMode(display); mode && mode->h > 0) {
+                const int width = int(std::lround(480.0 * mode->w / mode->h));
+                m_raceAspectWidth = std::max(640, width);
+            }
+        }
+    }
+    resizeForRaceDisplay();
+    return m_raceAspectWidth;
+}
+
+void Window::resizeForRaceDisplay()
+{
+    if (m_windowedAspectWidth == m_raceAspectWidth && m_windowedRenderScale == m_renderScale) return;
+    if (!sizeWindowForDisplay(m_window, m_raceAspectWidth, 480, m_renderScale)) return;
+    m_windowedAspectWidth = m_raceAspectWidth;
+    m_windowedRenderScale = m_renderScale;
 }
 
 Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
     :   m_window(onMainThread([&] {
         const auto windowTitle = std::string(title) + " — " + NFS3HP_VERSION;
-        const char* wide=SDL_getenv("NFS2SEA_WIDESCREEN");
-        if (wide && std::strcmp(wide,"1")==0) {
-            if (const auto* mode=SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay()))
-                w=std::max(w,int(std::lround(double(h)*mode->w/mode->h)));
-        }
         if (s_glideWindow) {
             updateGameDockIcon(SDL_getenv("NFS2SEA_DOCK_ICON"));
             SDL_SetWindowTitle(s_glideWindow, windowTitle.c_str());
-            SDL_SetWindowSize(s_glideWindow, w, h);
-            sizeWindowForDisplay(s_glideWindow, w, h);
             SDL_RaiseWindow(s_glideWindow);
             SDL_Log("Reusing Glide window for game menus: %s", title);
             return s_glideWindow;
@@ -127,7 +145,7 @@ Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
         if (created) {
             // SDL 3 requires explicit text input for the guest's WM_CHAR events.
             if (SDL_getenv("NFS3HP_TCP_LOOPBACK")) SDL_StartTextInput(created);
-            sizeWindowForDisplay(created, w, h);
+            sizeWindowForDisplay(created, w, h, 1);
             if (const char* iconPath = SDL_getenv("NFS2SEA_ICON")) {
                 if (auto* icon = SDL_LoadBMP(iconPath)) {
                     SDL_SetWindowIcon(created, icon);
@@ -205,6 +223,11 @@ x86::reg32 Window::getMessage(const x86::CPU& cpu, MSG* result, Window *window, 
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
                     onMainThread([&] {
                         if (auto* target = SDL_GetWindowFromID(event.window.windowID)) {
+                            if ((event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN || event.type == SDL_EVENT_WINDOW_RESTORED) &&
+                                s_firstGameWindow &&
+                                target == s_firstGameWindow->m_window) {
+                                s_firstGameWindow->resizeForRaceDisplay();
+                            }
                             SDL_RaiseWindow(target);
                             updateFullscreenPresentation(target);
                         }

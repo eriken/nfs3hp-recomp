@@ -75,31 +75,35 @@ void Renderer::clearCurrent()
     SDL_GL_MakeCurrent(m_window->m_window, nullptr);
 }
 
-void Renderer::setVideoMode(x86::reg32 w, x86::reg32 h, x86::reg32 bpp)
+void Renderer::setVideoMode(x86::reg32 w, x86::reg32 h, x86::reg32 bpp, bool widescreen, unsigned renderScale)
 {
 #ifdef __APPLE__
-    if (!SDL_IsMainThread()) return onMainThread([&] { setVideoMode(w, h, bpp); });
+    if (!SDL_IsMainThread()) return onMainThread([&] { setVideoMode(w, h, bpp, widescreen, renderScale); });
 #endif
-    const char* scale = SDL_getenv("NFS2SEA_RENDER_SCALE");
-    m_renderScale = scale && std::strcmp(scale, "2") == 0 ? 2 : (scale && std::strcmp(scale, "3") == 0 ? 3 : 1);
     m_width = w;
     m_height = h;
     m_depth = bpp;
-    unsigned margin=0;
-    const char* wide=SDL_getenv("NFS2SEA_WIDESCREEN");
-    if (w==640 && h==480 && wide && std::strcmp(wide,"1")==0) {
-        int pixelWidth=0,pixelHeight=0;
-        SDL_GetWindowSizeInPixels(m_window->m_window,&pixelWidth,&pixelHeight);
-        if (pixelHeight>0) margin=unsigned(std::max(0, int(std::lround(h*double(pixelWidth)/pixelHeight))-int(w)))/2;
-    }
-    configureRaceWidescreen(margin);
-    m_canvasWidth=w+margin*2;
-    SDL_Log("Race canvas: %ux%u; horizontal margin=%u",m_canvasWidth,h,margin);
+    m_canvasWidth = 0;
+    configureRaceDisplay(widescreen, renderScale);
     setCurrent();
     glBindTexture(GL_TEXTURE_2D, m_texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, m_canvasWidth*m_renderScale, m_height*m_renderScale, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, nullptr);
     clearCurrent();
     //glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_width, m_height, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, nullptr);
+}
+
+bool Renderer::configureRaceDisplay(bool widescreen, unsigned renderScale)
+{
+    const bool scaleChanged = m_renderScale != renderScale;
+    m_renderScale = renderScale;
+    const unsigned windowWidth = m_window->setRaceDisplay(widescreen, renderScale);
+    const unsigned margin = m_width == 640 && m_height == 480 ? (windowWidth - 640) / 2 : 0;
+    const unsigned canvasWidth = m_width + 2 * margin;
+    if (canvasWidth == m_canvasWidth) return scaleChanged;
+    m_canvasWidth = canvasWidth;
+    configureRaceWidescreen(margin);
+    SDL_Log("Race canvas: %ux%u; horizontal margin=%u", m_canvasWidth, m_height, margin);
+    return true;
 }
 
 void Renderer::updatePalette(x86::reg32 colorCount, const x86::reg32* colors)

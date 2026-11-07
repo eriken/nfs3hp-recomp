@@ -66,7 +66,7 @@ public:
     ~GlideRenderer();
 
     void clear(x86::reg32 color);
-    void swap();
+    void swap(bool widescreen, unsigned renderScale);
     void render(x86::reg32 buffer);
     void setClipWindow(x86::reg32 minX, x86::reg32 minY, x86::reg32 maxX, x86::reg32 maxY);
     x86::reg32 textureMemStart(x86::reg32 tmu);
@@ -89,6 +89,7 @@ public:
 private:
     void submitPending();
     void compileShaders();
+    void resizeFrameBuffers();
     void flush();
 
 private:

@@ -112,10 +112,16 @@ class DiscTests(unittest.TestCase):
 
 class HookTests(unittest.TestCase):
     addresses = ('4bed20', '4becd0', '4bed50', '4dbde0', '489240', '482b00')
+    letterbox_checks = ('0048928c', '004be604', '004be901', '004be9a3')
 
-    def source(self, addresses):
-        return '\n'.join('void Application::' + 'sub_' + address +
-                         '(WinApplication* app, x86::CPU& cpu)\n{\n}\n' for address in addresses)
+    def source(self, addresses, letterbox_checks=letterbox_checks):
+        hooks = '\n'.join('void Application::' + 'sub_' + address +
+                          '(WinApplication* app, x86::CPU& cpu)\n{\n}\n' for address in addresses)
+        checks = ''.join(f'    // {address} cmp widescreen option\n    {{\n'
+                         '        x86::reg32 tmp1 = app->getMemory<x86::reg32>'
+                         '(x86::reg32(7322700) /* 0x6fbc4c */);\n    }\n'
+                         for address in letterbox_checks)
+        return hooks + checks
 
     def test_hooks_cover_each_supported_camera_and_draw_layer(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -129,6 +135,7 @@ class HookTests(unittest.TestCase):
             self.assertEqual(text.count('RaceHudDrawHook hud'), 1)
             self.assertEqual(text.count('correctRaceFocalScale(app)'), 1)
             self.assertEqual(text.count('#include <lib/widescreen.h>'), 1)
+            self.assertEqual(text.count('x86::reg32 tmp1 = 0;'), 4)
 
     def test_missing_or_duplicate_target_leaves_all_sources_untouched(self):
         for addresses in (self.addresses[:-1], self.addresses + self.addresses[:1]):
@@ -140,6 +147,16 @@ class HookTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Unsupported widescreen hook target'):
                     install_widescreen_hooks(root)
                 self.assertEqual(source.read_text(), original)
+
+    def test_missing_letterbox_check_leaves_hooks_unwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root/'synthetic.cpp'
+            original = self.source(self.addresses, self.letterbox_checks[:-1])
+            source.write_text(original)
+            with self.assertRaisesRegex(ValueError, 'Unsupported widescreen letterbox check'):
+                install_widescreen_hooks(root)
+            self.assertEqual(source.read_text(), original)
 
 
 class BoundaryTests(unittest.TestCase):

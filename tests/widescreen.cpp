@@ -1,6 +1,8 @@
 #include <lib/widescreen.h>
+#include <lib/renderquality.h>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 // This fixture contains blank guest memory, never game data or translated code.
@@ -67,5 +69,34 @@ int main() {
         check(!win32::isWidescreenRaceFrame(),"Race state leaked into menu");
         check(win32::widescreenDrawX(0,0,0,0)==margin,"Menu is not centered at 4:3");
     }
+
+    constexpr unsigned savedWidth = 0x6fbc18;
+    constexpr unsigned selectedPreset = 0x6fbc14;
+    for (const auto& preset : std::array<std::array<unsigned, 3>, 4>{{
+        {512, 1, 640}, {640, 1, 640}, {800, 2, 800}, {1024, 3, 1024}
+    }}) {
+        app.getMemory<x86::reg32>(savedWidth) = preset[0];
+        win32::loadRenderQuality(&app);
+        check(win32::gameRenderScale(&app) == preset[1], "Saved width picked the wrong render quality");
+        check(app.getMemory<x86::reg32>(selectedPreset) == preset[1] - 1, "Menu did not restore the preset");
+        check(app.getMemory<x86::reg32>(savedWidth) == preset[2], "Legacy width was not normalized");
+    }
+
+    constexpr unsigned mode = 0x661220;
+    constexpr unsigned modeSize = 0x114;
+    app.getMemory<x86::reg32>(0x559218) = 2;
+    app.getMemory<x86::reg32>(mode + 4) = 800;
+    app.getMemory<x86::reg32>(mode + modeSize) = 7;
+    app.getMemory<x86::reg32>(mode + modeSize + 4) = 640;
+    app.getMemory<x86::reg32>(mode + modeSize + 8) = 480;
+    win32::buildRenderQualityMenu(&app);
+    check(app.getMemory<x86::reg32>(0x559218) == 3, "Quality menu should expose three presets");
+    const std::array<const char*, 3> labels{{"Original", "Enhanced 2x", "Enhanced 3x"}};
+    for (unsigned index = 0; index < labels.size(); ++index) {
+        const unsigned entry = mode + index * modeSize;
+        check(app.getMemory<x86::reg32>(entry) == 7, "Preset changed the 640x480 game mode");
+        check(std::strcmp(&app.getMemory<char>(entry + 0x14), labels[index]) == 0, "Incorrect preset label");
+    }
+    check(app.getMemory<x86::reg16>(0x5591ec + 6) == 0, "Quality menu exposed an extra choice");
     std::cout << "Widescreen viewport and layout regressions passed.\n";
 }

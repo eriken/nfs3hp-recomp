@@ -50,7 +50,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func launch(renderScale: Int, fullscreen: Bool, widescreen: Bool, playIdleDemo: Bool, disableIntro: Bool) {
+    func launch(fullscreen: Bool, playIdleDemo: Bool, disableIntro: Bool) {
         guard let iso, !busy, let resources = Bundle.main.resourceURL else { return }
         busy = true
         error = nil
@@ -80,9 +80,8 @@ final class LauncherModel: ObservableObject {
                 task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
                 task.arguments = [resources.appendingPathComponent("backend.py").path,
                                   "--iso", iso.path, "--resources", resources.path,
-                                  "--cache-root", library.path, "--render-scale", String((1...3).contains(renderScale) ? renderScale : 1)]
+                                  "--cache-root", library.path]
                 if fullscreen { task.arguments?.append("--fullscreen") }
-                if widescreen { task.arguments?.append("--widescreen") }
                 if !playIdleDemo { task.arguments?.append("--disable-idle-demo") }
                 if disableIntro { task.arguments?.append("--disable-intro") }
                 task.standardOutput = pipe
@@ -143,8 +142,6 @@ final class LauncherModel: ObservableObject {
 
 struct LauncherView: View {
     @AppStorage("fullscreen") private var fullscreen = false
-    @AppStorage("renderScale") private var renderScale = 1
-    @AppStorage("widescreen") private var widescreen = false
     @AppStorage("disableIntro") private var disableIntro = false
     @AppStorage("playIdleDemo") private var playIdleDemo = true
     @StateObject private var model = LauncherModel()
@@ -172,18 +169,11 @@ struct LauncherView: View {
                 Text("Choose a CUE/BIN or ISO disc image. First launch imports your game; later launches reuse it and keep your saves.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Picker("Graphics", selection: $renderScale) {
-                Text("Original").tag(1)
-                Text("Enhanced 2×").tag(2)
-                Text("Enhanced 3×").tag(3)
-            }.disabled(model.busy)
             Toggle("Fullscreen", isOn: $fullscreen).disabled(model.busy)
-            Toggle("Widescreen races", isOn: $widescreen).disabled(model.busy)
             Toggle("Disable intro on launch", isOn: $disableIntro).disabled(model.busy)
             Toggle("Play demo when idle", isOn: $playIdleDemo).disabled(model.busy)
-            Text("Show more of the road at your display’s aspect ratio. Menus retain their original 4:3 layout.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Option–Return toggles fullscreen during play.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Higher settings sharpen 3D edges and use a larger window when fullscreen is off. Original textures and menu artwork retain their original detail.")
+            Text("In the game under Options → Graphics, Render Quality also sets the window size.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 if model.busy { ProgressView().controlSize(.small) }
@@ -201,8 +191,7 @@ struct LauncherView: View {
                 Spacer()
                 if model.error != nil { Button("Open Log") { model.openLog() } }
                 Button("Launch") {
-                    model.launch(renderScale: renderScale, fullscreen: fullscreen,
-                                 widescreen: widescreen, playIdleDemo: playIdleDemo, disableIntro: disableIntro)
+                    model.launch(fullscreen: fullscreen, playIdleDemo: playIdleDemo, disableIntro: disableIntro)
                 }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.iso == nil || model.busy)

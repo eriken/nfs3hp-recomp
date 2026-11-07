@@ -242,8 +242,6 @@ GlideRenderer::GlideRenderer(Renderer* renderer)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, s_atlasSize, s_atlasSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     m_frontTexture = m_renderer->m_texture;
     glGenTextures(1, &m_backTexture);
-    glBindTexture(GL_TEXTURE_2D, m_backTexture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_renderer->m_canvasWidth*m_renderer->m_renderScale, m_renderer->m_height*m_renderer->m_renderScale, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
@@ -253,8 +251,7 @@ GlideRenderer::GlideRenderer(Renderer* renderer)
     glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
 
     glGenRenderbuffers(1, &m_depthBuffer);
-    glBindRenderbuffer(GL_RENDERBUFFER, m_depthBuffer);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, m_renderer->m_canvasWidth*m_renderer->m_renderScale, m_renderer->m_height*m_renderer->m_renderScale);
+    resizeFrameBuffers();
 
     glGenFramebuffers(1, &m_framebuffer);
     glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
@@ -506,10 +503,23 @@ void GlideRenderer::submitPending()
     m_renderer->clearCurrent();
 }
 
-void GlideRenderer::swap()
+void GlideRenderer::resizeFrameBuffers()
+{
+    const auto width = m_renderer->m_canvasWidth * m_renderer->m_renderScale;
+    const auto height = m_renderer->m_height * m_renderer->m_renderScale;
+    for (const auto texture : {m_frontTexture, m_backTexture}) {
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, m_depthBuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+    SDL_Log("Glide render size: %ux%u (%ux)", width, height, m_renderer->m_renderScale);
+}
+
+void GlideRenderer::swap(bool widescreen, unsigned renderScale)
 {
 #ifdef __APPLE__
-    if (!SDL_IsMainThread()) return onMainThread([&] { swap(); });
+    if (!SDL_IsMainThread()) return onMainThread([&] { swap(widescreen, renderScale); });
 #endif
     m_renderer->setCurrent();
     static unsigned frameDiagnostics = 0;
@@ -537,6 +547,8 @@ void GlideRenderer::swap()
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     m_renderer->present();
+    // Finish presenting the old frame before changing camera and buffer dimensions.
+    if (m_renderer->configureRaceDisplay(widescreen, renderScale)) resizeFrameBuffers();
     m_renderer->clearCurrent();
     m_vertexCount = 0;
     endWidescreenRaceFrame();
