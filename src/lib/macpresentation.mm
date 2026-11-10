@@ -23,6 +23,10 @@ void updateFullscreenPresentation(SDL_Window* window)
         if (!NSApp) return;
         const bool fullscreen=window && (SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN) &&
             SDL_GetKeyboardFocus()==window && [NSApp isActive];
+        if (fullscreen)
+            SDL_HideCursor();
+        else
+            SDL_ShowCursor();
         [NSApp setPresentationOptions:fullscreen
             ? (NSApplicationPresentationAutoHideDock|NSApplicationPresentationAutoHideMenuBar)
             : NSApplicationPresentationDefault];
