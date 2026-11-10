@@ -2,6 +2,7 @@
 #include <winapi/dinput/idirectinputdevice.h>
 #include <winapi/wrapper.h>
 #include <lib/gamepad.h>
+#include <algorithm>
 
 
 namespace win32 { namespace dinput
@@ -72,15 +73,18 @@ HRESULT IDirectInput2::EnumDevices(WinApplication* app, x86::CPU& cpu,
         MemMap mem(1024);
         DIDEVICEINSTANCE* device = &app->getMemory<DIDEVICEINSTANCE>(mem.getBlockStart());
         device->dwSize = sizeof(DIDEVICEINSTANCE);
-        for (x86::reg16 deviceIndex = 0; deviceIndex < Gamepad::getCount(); ++deviceIndex)
+        // The original game caches its list. Keep a primary slot available
+        // even when the physical controller has yet to connect.
+        const auto deviceCount = std::clamp(Gamepad::getCount(), 1u, Gamepad::maxSlots);
+        for (x86::reg16 deviceIndex = 0; deviceIndex < deviceCount; ++deviceIndex)
         {
             device->dwDevType = dwDevType;
             device->guidInstance = s_joystickGUID;
             device->guidInstance.Data3 = deviceIndex;
             device->guidProduct = s_joystickGUID;
             device->guidProduct.Data3 = 0x1f1f;
-            strcpy(device->tszInstanceName, "NFS Gamepad");
-            strcpy(device->tszProductName, "NFS Gamepad");
+            strcpy(device->tszInstanceName, Gamepad::name);
+            strcpy(device->tszProductName, Gamepad::name);
             device->guidFFDriver = s_driverGUID;
             device->wUsagePage = 0;
             device->wUsage = 0;

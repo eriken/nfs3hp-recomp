@@ -3,6 +3,7 @@
 
 #include <lib/winapp.h>
 #include <SDL3/SDL.h>
+#include <optional>
 
 
 namespace win32
@@ -48,12 +49,28 @@ public:
     virtual x86::reg32 getAxesCount() const;
 
     static x86::reg32 getCount();
+    static x86::reg32 connectedSlots();
+    static constexpr x86::reg32 maxSlots = 16;
+    static constexpr char name[] = "NFS Gamepad";
 
-    GamepadState getState() const;
+    GamepadState getState();
     static void updateKeys();
 private:
-    SDL_Joystick* m_joystick;
+    bool openJoystick(SDL_JoystickID id);
+    void reconnect();
+
+    x86::reg32 m_index;
+    SDL_Joystick* m_joystick = nullptr;
+    std::optional<SDL_GUID> m_guid;
+    x86::reg64 m_menuConfirmButtons = 1;
 };
+
+void migratePrimaryGamepadLayout(WinApplication* app, x86::reg32 saved, x86::reg32 detected);
+void beginGamepadBinding();
+void rememberHeldGamepadButtons(WinApplication* app, x86::reg32 slot, x86::reg32 sample);
+void filterHeldGamepadButtons(WinApplication* app, x86::reg32 slot, x86::reg32 sample);
+bool raceBindingsNeedRefresh();
+x86::reg32 raceBindings(WinApplication* app, x86::reg32 configured, std::optional<MemMap>& fallback);
 
 }
 

@@ -89,6 +89,56 @@ def install_render_quality_hooks(destination):
             path.write_text('#include <lib/renderquality.h>\n' + source)
 
 
+def install_gamepad_hooks(destination):
+    markers = {
+        '00472b76': (
+            '    const bool addedOfflineGamepad = cpu.edx == 0 && cpu.eax == 1 && !SDL_HasJoystick();\n'
+        ),
+        '00472cc5': (
+            '    if (cpu.ecx == 0)\n'
+            '        win32::migratePrimaryGamepadLayout(app, cpu.ebx, cpu.edx);\n'
+        ),
+        '00472cea': (
+            '    if (addedOfflineGamepad)\n'
+            '        goto L_0x00472cff;\n'
+        ),
+        # Snapshot held buttons alongside the original axis baseline. Filter
+        # both the capture poll and the poll that waits for a button release.
+        '0043d920': '    win32::beginGamepadBinding();\n',
+        '0043d959': '    win32::rememberHeldGamepadButtons(app, cpu.ebx, cpu.eax);\n',
+        '0043be8b': '    win32::filterHeldGamepadButtons(app, cpu.ebx, cpu.eax);\n',
+        '0043bed1': (
+            '    if (cpu.eax)\n'
+            '        win32::filterHeldGamepadButtons(app, cpu.ebx, cpu.eax);\n'
+        ),
+        # Build the active race controls from the saved profile and refresh
+        # them before the next input poll when a controller connects or leaves.
+        '0048f1f0': '    std::optional<win32::MemMap> keyboardFallback;\n',
+        '0048f202': '    cpu.eax = win32::raceBindings(app, cpu.eax, keyboardFallback);\n',
+        '0048f55b': (
+            '    if (win32::raceBindingsNeedRefresh()) {\n'
+            '        cpu.esp -= 4;\n'
+            '        sub_48f1f0(app, cpu);\n'
+            '        if (cpu.terminate) return;\n'
+            '    }\n'
+        ),
+    }
+    # The game compares saved and detected devices here. An offline slot
+    # must not reset a keyboard-only profile when it is first created.
+    sources = {path: path.read_text() for path in destination.glob('nfs3hp.*.cpp')}
+    updated = set()
+    for address, insertion in markers.items():
+        anchor = '    // ' + address + ' '
+        matches = [path for path, source in sources.items() for _ in range(source.count(anchor))]
+        if len(matches) != 1:
+            raise ValueError('Unsupported gamepad hook target: ' + address)
+        path = matches[0]
+        sources[path] = sources[path].replace(anchor, insertion + anchor, 1)
+        updated.add(path)
+    for path in updated:
+        path.write_text('#include <lib/gamepad.h>\n' + sources[path])
+
+
 def install_intro_hook(destination):
     # Extend the game's existing -nomovie branch at startup only.
     branch = ('    // 00473144  7523                   -jne 0x473169\n'
@@ -268,6 +318,7 @@ def generate(game_root, output):
         os.chdir(previous)
     install_widescreen_hooks(destination)
     install_render_quality_hooks(destination)
+    install_gamepad_hooks(destination)
     install_intro_hook(destination)
     install_idle_demo_hook(destination)
     install_website_hook(destination)
