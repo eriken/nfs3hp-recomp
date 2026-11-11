@@ -1,4 +1,5 @@
 #include <lib/gamepad.h>
+#include <lib/menuaxis.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -16,6 +17,8 @@ static std::array<Gamepad*, Gamepad::maxSlots> s_gamepads;
 
 namespace
 {
+std::array<MenuAxis, 2> s_menuAxes;
+
 struct JoystickLock
 {
     JoystickLock() { SDL_LockJoysticks(); }
@@ -56,6 +59,11 @@ void Gamepad::updateKeys()
     }
     else
         --s_kbPoll;
+
+    // Filter only the menu's synthetic keys; racing reads the raw state.
+    const auto now = SDL_GetTicks();
+    for (std::size_t axis = 0; axis < s_menuAxes.size(); ++axis)
+        state.axes[axis] = s_menuAxes[axis].update(state.axes[axis], now);
 
     SDL_Event event{};
     for (x86::reg32 axis = 0; axis < std::size(state.axes); ++axis)
@@ -115,7 +123,10 @@ Gamepad::~Gamepad()
     {
         s_gamepads[m_index] = nullptr;
         if (m_index == 0)
+        {
             s_state = {};
+            s_menuAxes = {};
+        }
     }
     if (m_joystick)
         SDL_CloseJoystick(m_joystick);

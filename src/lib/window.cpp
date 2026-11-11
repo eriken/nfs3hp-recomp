@@ -434,36 +434,38 @@ x86::reg32 Window::getMessage(const x86::CPU& cpu, MSG* result, Window *window, 
                 case SDL_EVENT_JOYSTICK_AXIS_MOTION:
                     if (event.jaxis.which == 0)
                     {
+                        // Menu axes arrive as filtered digital directions.
+                        constexpr x86::sreg16 menuAxisThreshold = 16384;
                         if (event.jaxis.axis == 0)
                         {
                             static x86::sreg16 s_prevAxisValue = 0;
-                            if ((s_prevAxisValue > 30000) && (event.jaxis.value < 30000))
+                            if ((s_prevAxisValue > menuAxisThreshold) && (event.jaxis.value < menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_UP;
                                 kevent.key.key = SDLK_RIGHT;
                                 kevent.key.scancode = SDL_SCANCODE_RIGHT;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue < -30000) && (event.jaxis.value > -30000))
+                            if ((s_prevAxisValue < -menuAxisThreshold) && (event.jaxis.value > -menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_UP;
                                 kevent.key.key = SDLK_LEFT;
                                 kevent.key.scancode = SDL_SCANCODE_LEFT;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue < 30000) && (event.jaxis.value > 30000))
+                            if ((s_prevAxisValue < menuAxisThreshold) && (event.jaxis.value > menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_DOWN;
                                 kevent.key.key = SDLK_RIGHT;
                                 kevent.key.scancode = SDL_SCANCODE_RIGHT;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue > -30000) && (event.jaxis.value < -30000))
+                            if ((s_prevAxisValue > -menuAxisThreshold) && (event.jaxis.value < -menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_DOWN;
                                 kevent.key.key = SDLK_LEFT;
                                 kevent.key.scancode = SDL_SCANCODE_LEFT;
@@ -475,33 +477,33 @@ x86::reg32 Window::getMessage(const x86::CPU& cpu, MSG* result, Window *window, 
                         if (event.jaxis.axis == 1)
                         {
                             static x86::sreg16 s_prevAxisValue = 0;
-                            if ((s_prevAxisValue > 30000) && (event.jaxis.value < 30000))
+                            if ((s_prevAxisValue > menuAxisThreshold) && (event.jaxis.value < menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_UP;
                                 kevent.key.key = SDLK_DOWN;
                                 kevent.key.scancode = SDL_SCANCODE_DOWN;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue < -30000) && (event.jaxis.value > -30000))
+                            if ((s_prevAxisValue < -menuAxisThreshold) && (event.jaxis.value > -menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_UP;
                                 kevent.key.key = SDLK_UP;
                                 kevent.key.scancode = SDL_SCANCODE_UP;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue < 30000) && (event.jaxis.value > 30000))
+                            if ((s_prevAxisValue < menuAxisThreshold) && (event.jaxis.value > menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_DOWN;
                                 kevent.key.key = SDLK_DOWN;
                                 kevent.key.scancode = SDL_SCANCODE_DOWN;
                                 SDL_PushEvent(&kevent);
                             }
-                            if ((s_prevAxisValue > -30000) && (event.jaxis.value < -30000))
+                            if ((s_prevAxisValue > -menuAxisThreshold) && (event.jaxis.value < -menuAxisThreshold))
                             {
-                                SDL_Event kevent;
+                                SDL_Event kevent{};
                                 kevent.type = SDL_EVENT_KEY_DOWN;
                                 kevent.key.key = SDLK_UP;
                                 kevent.key.scancode = SDL_SCANCODE_UP;
