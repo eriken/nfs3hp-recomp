@@ -51,6 +51,9 @@ struct GlVertex;
 struct DrawCall
 {
     x86::reg32 lastTriangle;
+    x86::reg32 fogMode;
+    x86::reg32 fogColor;
+    std::array<float, 64> fogTable;
     bool depthEnabled;
     bool zTest;
     bool zBuffer;
@@ -77,6 +80,9 @@ public:
     void setZTest(bool enable);
     void setAlphaBlendDst(AlphaBlend method);
     void setBlendFactors(const std::array<unsigned int, 4>& factors);
+    void setFogMode(x86::reg32 mode);
+    void setFogColor(x86::reg32 color);
+    void setFogTable(const x86::reg8* table);
     void setColorFactor(float colorFactor);
     void setAlphaFactor(float alphaFactor);
     void setTextureClamp(x86::reg32 tmu, bool clampS, bool clampT);
@@ -112,6 +118,13 @@ private:
     unsigned                m_textureWrap = 3; // S and T default to wrap.
     int                     m_attributes[6];
     int                     m_transform;
+    int                     m_fogSourceUniform;
+    int                     m_fogColorUniform;
+    int                     m_fogTermsUniform;
+    int                     m_fogTableUniform;
+    x86::reg32              m_fogMode = 0;
+    x86::reg32              m_fogColor = 0;
+    std::array<float, 64>   m_fogTable{};
     //int                     m_textureBind;
     x86::reg32              m_textureOffsetX;
     x86::reg32              m_textureOffsetY;

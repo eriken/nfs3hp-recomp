@@ -33,6 +33,12 @@ keeps the mirror centered, and places the map and race list near the screen edge
 The top telemetry panels extend to the mirror's bottom edge with padded text.
 Menus and the Escape overlay retain their original proportions. Widescreen has
 been checked locally in Hometown; other aspect ratios and split-screen need playtesting.
+The launcher’s **Night visibility** menu offers **Original** (0%, default), **Brighter**
+(25%), and **Brighter 2x** (50%). These presets lift ambient lighting in
+night races. Original preserves the original ambient percentages; day races keep
+their original lighting. The renderer applies the original game’s gamma correction
+to the completed frame and honors Glide fog colors, modes, and distance tables.
+Fog uses the game’s settings; track and weather combinations need playtesting.
 Mouse menu navigation, audio,
 saves, other tracks/modes, controllers, and long sessions need further testing.
 

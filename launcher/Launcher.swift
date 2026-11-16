@@ -50,7 +50,7 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func launch(fullscreen: Bool, playIdleDemo: Bool, disableIntro: Bool) {
+    func launch(fullscreen: Bool, playIdleDemo: Bool, disableIntro: Bool, nightVisibility: Double) {
         guard let iso, !busy, let resources = Bundle.main.resourceURL else { return }
         busy = true
         error = nil
@@ -84,6 +84,7 @@ final class LauncherModel: ObservableObject {
                 if fullscreen { task.arguments?.append("--fullscreen") }
                 if !playIdleDemo { task.arguments?.append("--disable-idle-demo") }
                 if disableIntro { task.arguments?.append("--disable-intro") }
+                task.arguments?.append(contentsOf: ["--night-visibility", String(Int(nightVisibility.rounded()))])
                 task.standardOutput = pipe
                 task.standardError = pipe
                 try task.run()
@@ -144,7 +145,12 @@ struct LauncherView: View {
     @AppStorage("fullscreen") private var fullscreen = false
     @AppStorage("disableIntro") private var disableIntro = false
     @AppStorage("playIdleDemo") private var playIdleDemo = true
+    @AppStorage("nightVisibility") private var nightVisibility = 0.0
     @StateObject private var model = LauncherModel()
+    private var nightVisibilityPreset: Double {
+        guard nightVisibility.isFinite else { return 0 }
+        return nightVisibility < 12.5 ? 0 : (nightVisibility < 37.5 ? 25 : 50)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 14) {
@@ -172,6 +178,20 @@ struct LauncherView: View {
             Toggle("Fullscreen", isOn: $fullscreen).disabled(model.busy)
             Toggle("Disable intro on launch", isOn: $disableIntro).disabled(model.busy)
             Toggle("Play demo when idle", isOn: $playIdleDemo).disabled(model.busy)
+            VStack(alignment: .leading, spacing: 5) {
+                Picker("Night visibility", selection: Binding(
+                    get: { nightVisibilityPreset },
+                    set: { nightVisibility = $0 }
+                )) {
+                    Text("Original").tag(0.0)
+                    Text("Brighter").tag(25.0)
+                    Text("Brighter 2x").tag(50.0)
+                }
+                .pickerStyle(.menu)
+                .disabled(model.busy)
+                Text("Reveals more scenery at night. Daytime lighting stays the same.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Text("Option–Return toggles fullscreen during play.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("In the game under Options → Graphics, Render Quality also sets the window size.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -191,7 +211,7 @@ struct LauncherView: View {
                 Spacer()
                 if model.error != nil { Button("Open Log") { model.openLog() } }
                 Button("Launch") {
-                    model.launch(fullscreen: fullscreen, playIdleDemo: playIdleDemo, disableIntro: disableIntro)
+                    model.launch(fullscreen: fullscreen, playIdleDemo: playIdleDemo, disableIntro: disableIntro, nightVisibility: nightVisibilityPreset)
                 }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(model.iso == nil || model.busy)

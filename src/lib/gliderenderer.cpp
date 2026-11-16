@@ -38,6 +38,9 @@ static PFNGLENABLEVERTEXATTRIBARRAYPROC glEnableVertexAttribArray;
 static PFNGLGETUNIFORMLOCATIONPROC glGetUniformLocation;
 static PFNGLUNIFORMMATRIX4FVPROC glUniformMatrix4fv;
 static PFNGLUNIFORM1IPROC glUniform1i;
+static PFNGLUNIFORM1FVPROC glUniform1fv;
+static PFNGLUNIFORM2FPROC glUniform2f;
+static PFNGLUNIFORM3FPROC glUniform3f;
 static PFNGLACTIVETEXTUREPROC glActiveTexture;
 
 static PFNGLGENFRAMEBUFFERSPROC glGenFramebuffers;
@@ -86,6 +89,21 @@ static const char g_glFragmentShader[] =
 
 "uniform sampler2D u_texture;"
 "uniform sampler2D u_palette;"
+"uniform int u_fogSource;"
+"uniform vec3 u_fogColor;"
+"uniform vec2 u_fogTerms;"
+"uniform float u_fogTable[64];"
+// Glide's table nodes are W = 2^(3 + i/4) / (8 - (i mod 4)).
+// Reciprocal W is interpolated across the primitive before table lookup.
+"float tableFog(float q)"
+"{"
+"    q = clamp(q, 5.0 / 262144.0, 1.0);"
+"    float exponent = floor(-log2(q));"
+"    float coordinate = clamp(4.0 * exponent + 8.0 - q * exp2(exponent + 3.0), 0.0, 63.0);"
+"    int index = int(floor(coordinate));"
+"    int nextIndex = index < 63 ? index + 1 : 63;"
+"    return mix(u_fogTable[index], u_fogTable[nextIndex], fract(coordinate));"
+"}"
 ""
 "vec4 getColor(vec2 coords)"
 "{"
@@ -120,6 +138,10 @@ static const char g_glFragmentShader[] =
 "    vec4 color = vec4(mix(v_color.rgb, v_color.rgb * textureColor.rgb, v_combine.s),"
 "                      mix(v_color.a, v_color.a * textureColor.a, v_combine.t));"
 "    if (color.a < 0.0625) discard;"
+"    if (u_fogSource != 0) {"
+"        float fog = u_fogSource == 1 ? v_color.a : tableFog(v_texCoord.p);"
+"        color.rgb = color.rgb * (1.0 - fog) * u_fogTerms.x + u_fogColor * fog * u_fogTerms.y;"
+"    }"
 "    gl_FragColor = color;"
 "}";
 
@@ -197,6 +219,12 @@ GlideRenderer::GlideRenderer(Renderer* renderer)
     NFS2_ASSERT(glUniformMatrix4fv);
     glUniform1i = (PFNGLUNIFORM1IPROC)SDL_GL_GetProcAddress("glUniform1i");
     NFS2_ASSERT(glUniform1i);
+    glUniform1fv = (PFNGLUNIFORM1FVPROC)SDL_GL_GetProcAddress("glUniform1fv");
+    NFS2_ASSERT(glUniform1fv);
+    glUniform2f = (PFNGLUNIFORM2FPROC)SDL_GL_GetProcAddress("glUniform2f");
+    NFS2_ASSERT(glUniform2f);
+    glUniform3f = (PFNGLUNIFORM3FPROC)SDL_GL_GetProcAddress("glUniform3f");
+    NFS2_ASSERT(glUniform3f);
     glActiveTexture = (PFNGLACTIVETEXTUREPROC)SDL_GL_GetProcAddress("glActiveTexture");
     NFS2_ASSERT(glActiveTexture);
 
@@ -358,6 +386,10 @@ void GlideRenderer::compileShaders()
     glUniform1i(glGetUniformLocation(m_shaderProgram, "u_palette"), 1);
     glUseProgram(0);
     m_transform = glGetUniformLocation(m_shaderProgram, "u_transform");
+    m_fogSourceUniform = glGetUniformLocation(m_shaderProgram, "u_fogSource");
+    m_fogColorUniform = glGetUniformLocation(m_shaderProgram, "u_fogColor");
+    m_fogTermsUniform = glGetUniformLocation(m_shaderProgram, "u_fogTerms");
+    m_fogTableUniform = glGetUniformLocation(m_shaderProgram, "u_fogTable[0]");
     //glUniform1i(glGetUniformLocation(m_shaderProgram, "u_texture"), 0);
 }
 
@@ -412,6 +444,9 @@ void GlideRenderer::setClipWindow(x86::reg32 minX, x86::reg32 minY, x86::reg32 m
 void GlideRenderer::flush()
 {
     DrawCall dcall;
+    dcall.fogMode = m_fogMode;
+    dcall.fogColor = m_fogColor;
+    dcall.fogTable = m_fogTable;
     dcall.depthEnabled = m_depthMode != 0;
     dcall.zTest = m_zTest;
     dcall.zBuffer = m_zBuffer;
@@ -491,6 +526,13 @@ void GlideRenderer::submitPending()
             }
             glDepthMask(it->zBuffer ? GL_TRUE : GL_FALSE);
             glBlendFuncSeparate(it->blendFactors[0], it->blendFactors[1], it->blendFactors[2], it->blendFactors[3]);
+            glUniform1i(m_fogSourceUniform, it->fogMode & 3);
+            glUniform3f(m_fogColorUniform, float((it->fogColor >> 16) & 255) / 255.f,
+                        float((it->fogColor >> 8) & 255) / 255.f, float(it->fogColor & 255) / 255.f);
+            // MULT2 suppresses the incoming color; ADD2 suppresses fog color.
+            glUniform2f(m_fogTermsUniform, (it->fogMode & 0x100) ? 0.f : 1.f,
+                        (it->fogMode & 0x200) ? 0.f : 1.f);
+            glUniform1fv(m_fogTableUniform, 64, it->fogTable.data());
             glDrawArrays(GL_TRIANGLES, first, it->lastTriangle-first);
             first = it->lastTriangle;
         }
@@ -613,6 +655,33 @@ void GlideRenderer::setBlendFactors(const std::array<unsigned int, 4>& factors)
         flush();
         m_blendFactors = factors;
     }
+}
+
+// Snapshot state with queued geometry, so disabling fog for the HUD cannot
+// retroactively remove it from the road and scenery drawn earlier.
+void GlideRenderer::setFogMode(x86::reg32 mode)
+{
+    NFS2_ASSERT((mode & ~0x303u) == 0 && (mode & 3) != 3);
+    if (mode == m_fogMode) return;
+    flush();
+    m_fogMode = mode;
+}
+
+void GlideRenderer::setFogColor(x86::reg32 color)
+{
+    color &= 0xffffff;
+    if (color == m_fogColor) return;
+    flush();
+    m_fogColor = color;
+}
+
+void GlideRenderer::setFogTable(const x86::reg8* table)
+{
+    std::array<float, 64> values;
+    for (unsigned i = 0; i < values.size(); ++i) values[i] = float(table[i]) / 255.f;
+    if (values == m_fogTable) return;
+    flush();
+    m_fogTable = values;
 }
 
 void GlideRenderer::setColorFactor(float colorFactor)

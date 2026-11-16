@@ -759,16 +759,14 @@ static void grFogColorValue(WinApplication* app, x86::CPU& cpu, GrColor_t fogcol
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(fogcolor);
-    //NFS2_ASSERT(false);
+    s_glideRenderer->setFogColor(fogcolor);
 }
 
 static void grFogMode(WinApplication* app, x86::CPU& cpu, GrFogMode_t mode)
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(mode);
-    //NFS2_ASSERT(false);
+    s_glideRenderer->setFogMode(mode);
 }
 
 // Glide 2.4 reference: exponential fog, normalized to 255 at entry 63.
@@ -788,8 +786,7 @@ static void grFogTable(WinApplication* app, x86::CPU& cpu, const GrFog_t ft[GR_F
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(ft);
-    //NFS2_ASSERT(false);
+    s_glideRenderer->setFogTable(ft);
 }
 
 static x86::reg32 grLfbLock(WinApplication* app, x86::CPU& cpu, GrLock_t type, GrBuffer_t buffer,
@@ -918,8 +915,7 @@ static void grGammaCorrectionValue(WinApplication* app, x86::CPU& cpu, float cor
 {
     NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(correction);
-    //NFS2_ASSERT(false);
+    s_renderer->setGamma(correction);
 }
 
 static void grDepthBiasLevel(WinApplication* app, x86::CPU& cpu, x86::sreg16 bias)

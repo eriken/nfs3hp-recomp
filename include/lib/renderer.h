@@ -4,6 +4,7 @@
 #include <lib/winapp.h>
 #include <winapi/types.h>
 #include <lib/memmap.h>
+#include <atomic>
 
 struct SDL_Renderer;
 struct SDL_Texture;
@@ -18,6 +19,7 @@ class Renderer: public GenericResource
 {
     friend class GlideRenderer;
     friend struct RendererTestAccess;
+    friend struct GlideRendererTestAccess;
 public:
     Renderer(WinApplication* application, Window* window);
     ~Renderer();
@@ -31,6 +33,7 @@ public:
     x86::reg32 getVideoMemorySize() const { return m_videoMemory->getBlockSize(); }
 
     unsigned getRenderScale() const { return m_renderScale; }
+    void setGamma(float correction);
     x86::reg32 getWidth() const     { return m_width; }
     x86::reg32 getHeight() const    { return m_height; }
 
@@ -51,6 +54,9 @@ private:
     Window*         m_window;
     void*           m_renderer;
     unsigned int    m_texture;
+    unsigned int    m_presentProgram = 0;
+    int             m_gammaUniform = -1;
+    std::atomic<float> m_gamma{1.f};
     MemMap*         m_videoMemory;
     x86::reg32      m_currentBuffer;
     x86::reg32      m_pendingLfbBuffer;

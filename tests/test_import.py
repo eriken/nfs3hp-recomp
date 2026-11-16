@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from launcher import backend
 from tools.check_source_only import violation
-from tools.generate import generate, install_widescreen_hooks
+from tools.generate import generate, install_widescreen_hooks, install_night_lighting_hooks
 
 
 def record(sector, size, name, directory=False):
@@ -48,6 +48,29 @@ def synthetic_disc(path, raw=False):
         image = b''.join(b'\0'*16 + image[i:i+2048] + b'\0'*288 for i in range(0, len(image), 2048))
     path.write_bytes(image)
     return hashes
+
+
+class NightHookTests(unittest.TestCase):
+    def test_hook_targets_loaded_ambient_and_preserves_horizon_picture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'nfs3hp.0.cpp'
+            marker = '    // 0047899d  a1f0a18c00             -mov eax, dword ptr [0x8ca1f0]'
+            source.write_text(marker + '\nvoid Application::sub_479b90(WinApplication* app, x86::CPU& cpu)\n{\n}\n')
+            install_night_lighting_hooks(root)
+            result = source.read_text()
+            self.assertIn('win32::applyNightVisibility(app);\n' + marker, result)
+            self.assertIn('void Application::sub_479b90(WinApplication* app, x86::CPU& cpu)\n{\n}', result)
+
+    def test_unsupported_translation_is_rejected_without_partial_writes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'nfs3hp.0.cpp'
+            original = 'void Application::sub_479b90(WinApplication* app, x86::CPU& cpu)\n{\n}\n'
+            source.write_text(original)
+            with self.assertRaisesRegex(ValueError, 'Unsupported night lighting hook'):
+                install_night_lighting_hooks(root)
+            self.assertEqual(source.read_text(), original)
 
 
 class DiscTests(unittest.TestCase):

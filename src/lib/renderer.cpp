@@ -24,6 +24,55 @@ void GLAPIENTRY errorCallback(GLenum /*source*/, GLenum type, GLuint /*id*/, GLe
 }
 PFNGLDEBUGMESSAGECALLBACKPROC glDebugMessageCallback;
 
+namespace {
+PFNGLUSEPROGRAMPROC useProgram;
+PFNGLUNIFORM1FPROC uniform1f;
+
+GLuint createPresentationProgram()
+{
+    const auto createShader = (PFNGLCREATESHADERPROC)SDL_GL_GetProcAddress("glCreateShader");
+    const auto shaderSource = (PFNGLSHADERSOURCEPROC)SDL_GL_GetProcAddress("glShaderSource");
+    const auto compileShader = (PFNGLCOMPILESHADERPROC)SDL_GL_GetProcAddress("glCompileShader");
+    const auto getShaderiv = (PFNGLGETSHADERIVPROC)SDL_GL_GetProcAddress("glGetShaderiv");
+    const auto getShaderInfoLog = (PFNGLGETSHADERINFOLOGPROC)SDL_GL_GetProcAddress("glGetShaderInfoLog");
+    const auto createProgram = (PFNGLCREATEPROGRAMPROC)SDL_GL_GetProcAddress("glCreateProgram");
+    const auto attachShader = (PFNGLATTACHSHADERPROC)SDL_GL_GetProcAddress("glAttachShader");
+    const auto linkProgram = (PFNGLLINKPROGRAMPROC)SDL_GL_GetProcAddress("glLinkProgram");
+    const auto getProgramiv = (PFNGLGETPROGRAMIVPROC)SDL_GL_GetProcAddress("glGetProgramiv");
+    const auto getProgramInfoLog = (PFNGLGETPROGRAMINFOLOGPROC)SDL_GL_GetProcAddress("glGetProgramInfoLog");
+    const auto deleteShader = (PFNGLDELETESHADERPROC)SDL_GL_GetProcAddress("glDeleteShader");
+    const char* vertex = "#version 120\nvoid main() { gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; gl_TexCoord[0] = gl_MultiTexCoord0; }";
+    const char* fragment = "#version 120\nuniform sampler2D frame; uniform float gamma; void main() { vec4 c = texture2D(frame, gl_TexCoord[0].st); gl_FragColor = vec4(pow(max(c.rgb, vec3(0.0)), vec3(1.0 / gamma)), c.a); }";
+    const GLuint program = createProgram();
+    for (const auto type : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
+        const GLuint shader = createShader(type);
+        const char* source = type == GL_VERTEX_SHADER ? vertex : fragment;
+        shaderSource(shader, 1, &source, nullptr);
+        compileShader(shader);
+        GLint ok = 0;
+        getShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[2048]{};
+            getShaderInfoLog(shader, sizeof(log), nullptr, log);
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Presentation shader failed: %s", log);
+            std::abort();
+        }
+        attachShader(program, shader);
+        deleteShader(shader);
+    }
+    linkProgram(program);
+    GLint ok = 0;
+    getProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[2048]{};
+        getProgramInfoLog(program, sizeof(log), nullptr, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Presentation program failed: %s", log);
+        std::abort();
+    }
+    return program;
+}
+}
+
 Renderer::Renderer(WinApplication* application, Window *window)
     :   m_application(application)
     ,   m_window(window)
@@ -53,13 +102,36 @@ Renderer::Renderer(WinApplication* application, Window *window)
     glBindTexture(GL_TEXTURE_2D, m_texture);
     glEnable(GL_TEXTURE_2D);
 
+    useProgram = (PFNGLUSEPROGRAMPROC)SDL_GL_GetProcAddress("glUseProgram");
+    uniform1f = (PFNGLUNIFORM1FPROC)SDL_GL_GetProcAddress("glUniform1f");
+    m_presentProgram = createPresentationProgram();
+    const auto getUniform = (PFNGLGETUNIFORMLOCATIONPROC)SDL_GL_GetProcAddress("glGetUniformLocation");
+    const auto uniform1i = (PFNGLUNIFORM1IPROC)SDL_GL_GetProcAddress("glUniform1i");
+    m_gammaUniform = getUniform(m_presentProgram, "gamma");
+    useProgram(m_presentProgram);
+    uniform1i(getUniform(m_presentProgram, "frame"), 0);
+    useProgram(0);
+
     clearCurrent();
     });
 }
 
 Renderer::~Renderer()
 {
-    onMainThread([&] { SDL_GL_DestroyContext(static_cast<SDL_GLContext>(m_renderer)); });
+    onMainThread([&] {
+        // The guest can destroy its window before releasing this renderer.
+        // Destroying the context releases its GL objects, including the
+        // presentation program, without touching the expired Window pointer.
+        SDL_GL_DestroyContext(static_cast<SDL_GLContext>(m_renderer));
+    });
+}
+
+void Renderer::setGamma(float correction)
+{
+    // Invalid guest values must never turn the frame black or produce NaNs.
+    if (!std::isfinite(correction) || correction <= 0.f) return;
+    const float gamma = std::clamp(correction, .1f, 10.f);
+    if (m_gamma.exchange(gamma) != gamma) SDL_Log("Glide display gamma: %.3f", gamma);
 }
 
 void Renderer::setCurrent()
@@ -176,6 +248,12 @@ void Renderer::present()
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
+    // Hardware gamma is a display operation: apply it once, after all world,
+    // blending, HUD and CPU framebuffer drawing has finished.
+    GLint previousProgram = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+    useProgram(m_presentProgram);
+    uniform1f(m_gammaUniform, m_gamma.load());
     glBegin(GL_TRIANGLES);
         glTexCoord2f(texLeft, 0.f);
         glVertex3f(0.f, 0.f, 1.f);
@@ -191,6 +269,7 @@ void Renderer::present()
         glTexCoord2f(texLeft, 1.f);
         glVertex3f(0.f, GLfloat(m_height), 1.f);
     glEnd();
+    useProgram(previousProgram);
     glFlush();
     static unsigned readbackFrames = 0;
     if (++readbackFrames == 30 || readbackFrames == 120) {

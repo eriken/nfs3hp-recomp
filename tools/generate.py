@@ -45,6 +45,21 @@ def install_widescreen_hooks(destination):
             p.write_text('#include <lib/widescreen.h>\n'+t)
 
 
+def install_night_lighting_hooks(destination):
+    sources = {p: p.read_text() for p in destination.glob('nfs3hp.*.cpp')}
+    # Last ambient value has been stored; no track colours have been baked yet.
+    marker = '    // 0047899d  a1f0a18c00             -mov eax, dword ptr [0x8ca1f0]'
+    for old, new in ((marker, '    win32::applyNightVisibility(app);\n' + marker),):
+        matches = [p for p, source in sources.items() for _ in range(source.count(old))]
+        if len(matches) != 1:
+            raise ValueError('Unsupported night lighting hook: ' + old.strip())
+        path = matches[0]
+        sources[path] = sources[path].replace(old, new, 1)
+    for path, source in sources.items():
+        if source != path.read_text():
+            path.write_text('#include <lib/nightlighting.h>\n' + source)
+
+
 def install_render_quality_hooks(destination):
     sources = {p: p.read_text() for p in destination.glob('nfs3hp.*.cpp')}
 
@@ -317,6 +332,7 @@ def generate(game_root, output):
     finally:
         os.chdir(previous)
     install_widescreen_hooks(destination)
+    install_night_lighting_hooks(destination)
     install_render_quality_hooks(destination)
     install_gamepad_hooks(destination)
     install_intro_hook(destination)

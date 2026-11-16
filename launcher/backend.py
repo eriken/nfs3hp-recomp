@@ -290,6 +290,7 @@ def main():
     parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--disable-intro', action='store_true')
     parser.add_argument('--disable-idle-demo', action='store_true')
+    parser.add_argument('--night-visibility', type=int, choices=range(101), default=0, metavar='0..100')
     parser.add_argument('--prepare-only', action='store_true')
     args = parser.parse_args()
     args.cache_root.mkdir(exist_ok=True, parents=True)
@@ -303,6 +304,7 @@ def main():
                 status('Your game is ready.')
                 return 0
             env = dict(os.environ, NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0')
+            env['NFS3HP_NIGHT_VISIBILITY'] = str(args.night_visibility)
             # Enable both multiplayer protocols on loopback by default.
             env.setdefault('NFS3HP_TCP_LOOPBACK', '1')
             env.setdefault('NFS3HP_IPX_PLAYER', '1')
