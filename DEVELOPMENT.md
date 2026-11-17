@@ -108,7 +108,10 @@ checks that the host is ARM64. SDL is built from the pinned source commit;
 only the handwritten runtime is compiled in CI. No game disc is supplied.
 
 Every successful version bump publishes an experimental `vX.Y.Z` GitHub release
-containing the compressed DMG and its SHA-256 checksum. The DMG contains the app,
+containing the compressed DMG and its SHA-256 checksum. Release titles use
+`NFS III Launcher YYYY-MM-DD` with the UTC publication date; the tag identifies
+the version. Keep `releases/X.Y.Z.md` focused on a short, player-friendly
+description of what changed. The DMG contains the app,
 installation notes, a file manifest, and an Applications shortcut. Its mounted
 contents are audited again before upload. Duplicate version tags fail rather
 than replacing an existing release. Use a new version for each release.
