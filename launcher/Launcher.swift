@@ -25,16 +25,6 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    func activateRunningGame() {
-        guard busy, status == "Running Need for Speed III…",
-              let game = NSRunningApplication.runningApplications(withBundleIdentifier: "local.nfs3hp.game").first,
-              !game.isTerminated else { return }
-        // Both Dock icons represent the user's current play session. Selecting
-        // the hidden launcher should return to the game, including its Space.
-        NSApp.hide(nil)
-        game.activate(options: [.activateAllWindows])
-    }
-
     func chooseISO() {
         let picker = NSOpenPanel()
         picker.title = "Choose your Need for Speed III disc"
@@ -219,9 +209,6 @@ struct LauncherView: View {
         }
         .padding(28).frame(width: 540)
         .task { if model.iso == nil { model.chooseISO() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.activateRunningGame()
-        }
     }
 }
 
