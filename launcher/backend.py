@@ -242,10 +242,10 @@ def cache_valid(directory, image_hash, assets=None):
     except (OSError, ValueError, KeyError):
         return False
 
-def prepare(image, resources, library, log, *, assets_root=None):
-    path, stride, header = disc_source(image)
-    status('Checking your NFS III disc…')
-    image_hash = digest(path)
+
+def prepared_installation(library, image_hash, assets_root):
+    if not re.fullmatch(r'[0-9a-f]{64}', image_hash):
+        raise ValueError('Invalid installation ID. Choose your original game disc again.')
     directory = library / 'Installations' / image_hash
     assets = assets_root / image_hash / 'GameData' if assets_root is not None else None
     if cache_valid(directory, image_hash, assets):
@@ -253,6 +253,18 @@ def prepare(image, resources, library, log, *, assets_root=None):
             relocate_assets(directory, assets)
         status('Using your prepared game.')
         return directory
+    return None
+
+
+def prepare(image, resources, library, log, *, assets_root=None):
+    path, stride, header = disc_source(image)
+    status('Checking your NFS III disc…')
+    image_hash = digest(path)
+    prepared = prepared_installation(library, image_hash, assets_root)
+    if prepared is not None:
+        return prepared
+    directory = library / 'Installations' / image_hash
+    assets = assets_root / image_hash / 'GameData' if assets_root is not None else None
     if directory.exists():
         raise ValueError('This prepared installation is incomplete. Its files were preserved; see the log before repairing it.')
     disc = Disc(path, stride, header)
@@ -383,7 +395,9 @@ def game_bundle(directory, resources, log):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--iso', required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--iso', type=Path)
+    source.add_argument('--installation')
     parser.add_argument('--resources', required=True, type=Path)
     parser.add_argument('--cache-root', required=True, type=Path)
     parser.add_argument('--fullscreen', action='store_true')
@@ -395,8 +409,16 @@ def main():
     args.cache_root.mkdir(exist_ok=True, parents=True)
     with (args.cache_root / 'launcher.log').open('w') as log:
         try:
-            directory = prepare(args.iso.resolve(), args.resources.resolve(), args.cache_root.resolve(), log,
-                                assets_root=Path.home() / 'Games' / 'NFS3HP')
+            library = args.cache_root.resolve()
+            resources = args.resources.resolve()
+            assets_root = Path.home() / 'Games' / 'NFS3HP'
+            if args.installation is not None:
+                directory = prepared_installation(library, args.installation, assets_root)
+                if directory is None:
+                    raise ValueError('Your prepared game is missing or incomplete. Choose your original game disc again.')
+            else:
+                directory = prepare(args.iso.resolve(), resources, library, log, assets_root=assets_root)
+            print('PREPARED: ' + directory.name, flush=True)
             icon = directory / 'Game.png'
             if icon.is_file():
                 print('ICON: ' + str(icon), flush=True)
@@ -416,9 +438,9 @@ def main():
                 env['NFS3HP_DISABLE_IDLE_DEMO'] = '1'
             env['NFS2SEA_ICON'] = str(directory / 'Game.bmp')
             dock_icon = directory / 'Game.png'
-            env['NFS2SEA_DOCK_ICON'] = str(dock_icon if dock_icon.is_file() else args.resources.resolve() / 'Launcher.png')
-            build_game(directory, args.resources.resolve(), log)
-            game = game_bundle(directory, args.resources.resolve(), log)
+            env['NFS2SEA_DOCK_ICON'] = str(dock_icon if dock_icon.is_file() else resources / 'Launcher.png')
+            build_game(directory, resources, log)
+            game = game_bundle(directory, resources, log)
             status('Running Need for Speed III…')
             result = subprocess.run([str(game), str(directory / 'GameData')], stdout=log, stderr=subprocess.STDOUT, env=env)
             if result.returncode:

@@ -148,6 +148,29 @@ class DiscTests(unittest.TestCase):
                 backend.prepare(image, root, root/'library', io.StringIO())
             self.assertFalse((root/'library').exists())
 
+    def test_launch_rebuild_uses_import_even_when_disc_is_gone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            image = root / 'test.iso'
+            expected = synthetic_disc(image)
+            (root / 'install.win').write_text('synthetic paths\n')
+            library = root / 'library'
+            with patch.dict(backend.EXPECTED, expected, clear=True):
+                prepared = backend.prepare(image, root, library, io.StringIO())
+                image.unlink()
+                args = ['backend.py', '--installation', prepared.name,
+                        '--resources', str(root), '--cache-root', str(library)]
+                with (patch('sys.argv', args),
+                      patch.object(Path, 'home', return_value=root),
+                      patch.object(backend, 'disc_source', side_effect=AssertionError('Disc was reopened')),
+                      patch.object(backend, 'build_game') as build,
+                      patch.object(backend, 'game_bundle', return_value=root / 'game'),
+                      patch.object(backend.subprocess, 'run') as launch):
+                    launch.return_value.returncode = 0
+                    self.assertEqual(backend.main(), 0)
+                self.assertEqual(build.call_args.args[:2], (prepared, root.resolve()))
+                self.assertEqual(launch.call_args.args[0], [str(root / 'game'), str(prepared / 'GameData')])
+
     def test_truncated_image_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             image = Path(temporary)/'bad.iso'

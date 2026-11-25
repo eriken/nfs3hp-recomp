@@ -20,8 +20,8 @@ the launcher checks compatibility before importing it.
    Command Line Tools, then try Launch again. Homebrew is not needed.
 
 The first launch prepares the game from your disc and can take a few minutes.
-Later launches reuse the prepared files and keep your saves. Your original disc
-image is only read, never changed.
+Later launches and rebuilds use the imported files. Your original disc image is
+only read during import.
 
 **The download does not include the game.** It creates a playable version locally
 from your supported disc. Imported game assets live in `~/Games/NFS3HP`.
@@ -33,6 +33,8 @@ The launcher is not notarized by Apple, so macOS may block it from opening.
 
 ## Make it comfortable
 
+- **Launcher controls:** use a mouse, the arrow keys and Return, or a controller.
+  The D-pad or left stick moves and adjusts options. Press A or Cross to select.
 - **Fullscreen:** choose it in the launcher, or press **Option–Return** during play.
 - **Widescreen:** turn on **Wide Screen** in the game’s **Options → Graphics** menu
   for a wider race view. Menus keep their original proportions.

@@ -79,7 +79,10 @@ def package(build, sdl, version, build_id, destination):
     executable = contents / 'MacOS/NFS3HPLauncher'
     run(['/usr/bin/xcrun', 'swiftc', '-swift-version', '5', '-parse-as-library', '-O',
          '-target', 'arm64-apple-macos15.0', '-framework', 'SwiftUI', '-framework', 'AppKit',
-         ROOT / 'launcher/Launcher.swift', '-o', executable])
+         '-Xcc', '-I' + str(sdl / 'include'), '-import-objc-header', sdl / 'include/SDL3/SDL.h',
+         '-Xlinker', '-rpath', '-Xlinker', '@executable_path/../Frameworks',
+         sdl / 'lib/libSDL3.0.dylib', ROOT / 'launcher/Launcher.swift',
+         ROOT / 'launcher/LauncherGamepad.swift', ROOT / 'launcher/NightRoad.swift', '-o', executable])
     info = {'CFBundleName': 'NFS III Launcher', 'CFBundleDisplayName': 'NFS III Launcher',
             'CFBundleIdentifier': 'local.nfs3hp.launcher', 'CFBundleExecutable': 'NFS3HPLauncher',
             'CFBundlePackageType': 'APPL', 'CFBundleIconFile': 'Launcher.icns', 'CFBundleVersion': '1',
@@ -100,7 +103,7 @@ The app offers Apple's build-tool installer if those tools are missing. Homebrew
 No game assets, original executables, or generated game code are in this download.
 Imported game assets live in ~/Games/NFS3HP.
 Saves, in-game settings, and local builds stay in ~/Library/Application Support/NFS3HP.
-Keep your disc image available when choosing a new disc. Later launches reuse the cached installation.
+Later launches and rebuilds use the cached installation.
 Only the documented NFS III PC revision is currently supported.
 
 This experimental release is ad-hoc signed. Developer ID signing and notarization
