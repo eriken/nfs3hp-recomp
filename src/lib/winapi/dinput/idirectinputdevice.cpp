@@ -1,6 +1,8 @@
 #include <winapi/dinput/idirectinputdevice.h>
 #include <winapi/wrapper.h>
 #include <lib/gamepad.h>
+#include <algorithm>
+#include <array>
 
 
 namespace win32 { namespace dinput
@@ -206,14 +208,42 @@ HRESULT IDirectInputDevice::GetDeviceState(WinApplication* app, x86::CPU& cpu,
 HRESULT IDirectInputDevice::GetDeviceData(WinApplication* app, x86::CPU& cpu,
                                           DWORD cbObjectData, LPDIDEVICEOBJECTDATA rgdod, LPDWORD pdwInOut, DWORD dwFlags)
 {
-    NFS2_USE(app);
     NFS2_USE(cpu);
-    NFS2_USE(cbObjectData);
-    NFS2_USE(rgdod);
-    NFS2_USE(pdwInOut);
-    NFS2_USE(dwFlags);
-    NFS2_ASSERT(dynamic_cast<Mouse*>(m_resource));
-    *pdwInOut = 0;
+    static_assert(sizeof(Mouse::Record) == 16);
+    if (!dynamic_cast<Mouse*>(m_resource) || !pdwInOut ||
+        (cbObjectData != sizeof(Mouse::Record) && cbObjectData != sizeof(DIDEVICEOBJECTDATA)))
+        return 0x80070057; // E_INVALIDARG
+
+    // The supported PC game applies DirectInput deltas to this cursor and
+    // changes its position and bounds when switching menus or video modes.
+    constexpr x86::reg32 cursorBounds = 0x5f38e0;
+    constexpr x86::reg32 cursorPosition = 0x5f38f0;
+    const Mouse::Cursor cursor{
+        app->getMemory<int32_t>(cursorPosition), app->getMemory<int32_t>(cursorPosition + 4),
+        app->getMemory<int32_t>(cursorBounds), app->getMemory<int32_t>(cursorBounds + 4),
+        app->getMemory<int32_t>(cursorBounds + 8), app->getMemory<int32_t>(cursorBounds + 12),
+    };
+    constexpr DWORD peekFlag = 1;
+    std::array<Mouse::Record, 32> records;
+    unsigned cancelled = 0;
+    const auto count = Mouse::read(rgdod ? records.data() : nullptr,
+        rgdod ? std::min<size_t>(*pdwInOut, records.size()) : *pdwInOut,
+        (dwFlags & peekFlag) != 0, cursor, cancelled);
+    // The menu activates on button release. Dropping a drag or losing focus
+    // must clear the held button without synthesizing a click.
+    if (cancelled) {
+        if (app->getMemory<x86::reg32>(0x5f3900))
+            cancelled = ((cancelled & 0x5u) << 1) | ((cancelled & 0xau) >> 1);
+        auto guestButtons = app->getMemory<x86::reg32>(0x5f38f8);
+        guestButtons = x86::reg32(guestButtons) & ~(cancelled | (cancelled << 8));
+    }
+    auto* destination = reinterpret_cast<unsigned char*>(rgdod);
+    for (size_t i = 0; rgdod && i < count; ++i) {
+        std::memcpy(destination, &records[i], sizeof(records[i]));
+        std::memset(destination + sizeof(records[i]), 0, cbObjectData - sizeof(records[i]));
+        destination += cbObjectData;
+    }
+    *pdwInOut = DWORD(count);
     return 0;
 }
 

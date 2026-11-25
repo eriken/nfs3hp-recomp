@@ -35,6 +35,7 @@ The launcher is not notarized by Apple, so macOS may block it from opening.
 
 - **Launcher controls:** use a mouse, the arrow keys and Return, or a controller.
   The D-pad or left stick moves and adjusts options. Press A or Cross to select.
+- **In-game menus:** point and click with the mouse, including in the pause menu.
 - **Fullscreen:** choose it in the launcher, or press **Option–Return** during play.
 - **Widescreen:** turn on **Wide Screen** in the game’s **Options → Graphics** menu
   for a wider race view. Menus keep their original proportions.

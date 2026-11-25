@@ -310,6 +310,28 @@ def install_network_menu_hook(destination):
                      'multiplayer worker wait at ' + address)
 
 
+def install_menu_mouse_hooks(destination):
+    # The front end and pause overlay can hide their pointer until the mouse
+    # moves. Mark the menu independently from the cursor draw calls.
+    hooks = {
+        '    // 004dab90  53                     -push ebx': 'win32::Mouse::markMenuFrame();',
+        '    // 004bc560  53                     -push ebx': 'win32::Mouse::markMenuFrame();',
+        '    // 004daef6  e8e563feff             -call 0x4c12e0': 'win32::Mouse::markMenuFrame(true);',
+        '    // 00434e84  e857c40800             -call 0x4c12e0': 'win32::Mouse::markMenuFrame(true);',
+    }
+    sources = {path: path.read_text() for path in destination.glob('nfs3hp.*.cpp')}
+    changed = set()
+    for marker, hook in hooks.items():
+        matches = [path for path, source in sources.items() for _ in range(source.count(marker))]
+        if len(matches) != 1:
+            raise ValueError('Unsupported menu mouse hook: ' + marker.strip())
+        path = matches[0]
+        sources[path] = sources[path].replace(marker, f'    {hook}\n{marker}', 1)
+        changed.add(path)
+    for path in changed:
+        path.write_text('#include <lib/gamepad.h>\n' + sources[path])
+
+
 def generate(game_root, output):
     files = {}
     for name, expected in EXPECTED.items():
@@ -335,6 +357,7 @@ def generate(game_root, output):
     install_night_lighting_hooks(destination)
     install_render_quality_hooks(destination)
     install_gamepad_hooks(destination)
+    install_menu_mouse_hooks(destination)
     install_intro_hook(destination)
     install_idle_demo_hook(destination)
     install_website_hook(destination)

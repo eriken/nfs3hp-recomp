@@ -236,6 +236,13 @@ void Renderer::present()
         vpY = (h - vpH) / 2;
     }
 
+    const int menuWidth = wideFrame ? int(std::lround(double(vpW) * m_width / m_canvasWidth)) : vpW;
+    onMainThread([&] {
+        Mouse::present(m_window->m_window,
+                       {vpX + (vpW - menuWidth) / 2, h - vpY - vpH, menuWidth, vpH},
+                       w, h, m_width, m_height);
+    });
+
     glViewport(0, 0, w, h);
     glClearColor(0.f, 0.f, 0.f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT);

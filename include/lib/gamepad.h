@@ -30,6 +30,23 @@ class Keyboard : public Input
 
 class Mouse : public Input
 {
+public:
+    struct Cursor
+    {
+        int32_t x, y, minX, minY, maxX, maxY;
+    };
+
+    struct Record
+    {
+        uint32_t offset, data, time, sequence;
+    };
+
+    Mouse();
+    ~Mouse() override;
+    static void markMenuFrame(bool cursorDrawn = false);
+    static void present(SDL_Window* window, SDL_Rect viewport, int drawableWidth, int drawableHeight,
+                        unsigned gameWidth, unsigned gameHeight);
+    static size_t read(Record* records, size_t capacity, bool peek, Cursor cursor, unsigned& cancelled);
 };
 
 struct GamepadState
