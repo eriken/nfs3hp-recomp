@@ -88,16 +88,56 @@ class DiscTests(unittest.TestCase):
                 resources.mkdir()
                 (resources / 'install.win').write_text('synthetic paths\n')
                 library = root / 'library'
+                assets_root = root / 'Games' / 'NFS3HP'
                 with patch.dict(backend.EXPECTED, expected, clear=True):
-                    prepared = backend.prepare(selected, resources, library, io.StringIO())
+                    prepared = backend.prepare(selected, resources, library, io.StringIO(), assets_root=assets_root)
+                    assets = assets_root / backend.digest(image) / 'GameData'
+                    self.assertTrue((assets / 'GAMEDATA/CARMODEL').is_dir())
+                    self.assertEqual((prepared / 'GameData/GAMEDATA').readlink(), assets / 'GAMEDATA')
                     self.assertEqual((prepared/'GameData/install.win').read_text(), 'synthetic paths\n')
+                    self.assertFalse((assets / 'install.win').exists())
                     save = prepared / 'GameData/player.save'
                     save.write_bytes(b'Keep my progress')
                     mtime = save.stat().st_mtime_ns
-                    again = backend.prepare(selected, resources, library, io.StringIO())
+                    again = backend.prepare(selected, resources, library, io.StringIO(), assets_root=assets_root)
                     self.assertEqual(again, prepared)
                     self.assertEqual(save.read_bytes(), b'Keep my progress')
                     self.assertEqual(save.stat().st_mtime_ns, mtime)
+
+    def test_migrate_existing_installation_and_resume_interrupted_migration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image = root / 'test.iso'
+            expected = synthetic_disc(image)
+            (root / 'install.win').write_text('synthetic paths\n')
+            library = root / 'library'
+            assets_root = root / 'Games' / 'NFS3HP'
+            with patch.dict(backend.EXPECTED, expected, clear=True):
+                prepared = backend.prepare(image, root, library, io.StringIO())
+                data = prepared / 'GameData'
+                state = ('FeData/Save/player.sav', 'FeData/Config/config.dat',
+                         'FeData/Stats/records.dat', 'FeData/Speeds/speedsR.bin',
+                         'ghost.gst', 'replay.rp3')
+                for name in (*state, 'FeData/Movies/intro.mve'):
+                    path = data / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(name)
+                originals = {name: (data / name).stat().st_ino for name in state}
+
+                with patch.object(Path, 'symlink_to', side_effect=KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        backend.prepare(image, root, library, io.StringIO(), assets_root=assets_root)
+                self.assertEqual(backend.prepare(image, root, library, io.StringIO(), assets_root=assets_root),
+                                 prepared)
+
+                assets = assets_root / backend.digest(image) / 'GameData'
+                self.assertEqual((data / 'FeData/Movies').readlink(), assets / 'FeData/Movies')
+                self.assertEqual((assets / 'FeData/Movies/intro.mve').read_text(), 'FeData/Movies/intro.mve')
+                self.assertFalse((prepared / '.asset-migration').exists())
+                for name in state:
+                    self.assertEqual((data / name).read_text(), name)
+                    self.assertEqual((data / name).stat().st_ino, originals[name])
+                    self.assertFalse((assets / name).exists())
 
     def test_unsupported_revision_creates_no_installation(self):
         with tempfile.TemporaryDirectory() as temporary:

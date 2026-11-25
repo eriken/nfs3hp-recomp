@@ -24,8 +24,10 @@ Later launches reuse the prepared files and keep your saves. Your original disc
 image is only read, never changed.
 
 **The download does not include the game.** It creates a playable version locally
-from your supported disc. Game files and saves are stored in
-`~/Library/Application Support/NFS3HP`.
+from your supported disc. Imported game assets live in `~/Games/NFS3HP`.
+Saves, in-game settings, and local builds stay in
+`~/Library/Application Support/NFS3HP`. The launcher moves assets from an
+existing installation the next time you launch.
 
 The launcher is not notarized by Apple, so macOS may block it from opening.
 

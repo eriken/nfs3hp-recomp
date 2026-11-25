@@ -98,7 +98,8 @@ The first launch builds the private game component locally and may take a few mi
 The app offers Apple's build-tool installer if those tools are missing. Homebrew is not needed.
 
 No game assets, original executables, or generated game code are in this download.
-Prepared files and saves remain in ~/Library/Application Support/NFS3HP.
+Imported game assets live in ~/Games/NFS3HP.
+Saves, in-game settings, and local builds stay in ~/Library/Application Support/NFS3HP.
 Keep your disc image available when choosing a new disc. Later launches reuse the cached installation.
 Only the documented NFS III PC revision is currently supported.
 

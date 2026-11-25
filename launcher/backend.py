@@ -2,6 +2,8 @@
 """Import the user's NFS III disc and run the local native prototype."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import filecmp
 import hashlib
 import json
 import os
@@ -19,6 +21,19 @@ EXPECTED = {
     'eacsnd.dll': '30288653eb2e0b59a3173530433a4adb8ea0dc66cdbc46aadf742dc53ab62b46',
     'softtria.dll': '8ea15aac0a7095b7d750cd75bbc9095553b6f708d1b89ca807864294a1a12b02',
     'voodoo2a.dll': 'f65f00e6fa6a5a67e11ff38d661b3d493474d0e075c9183a7b244b1143cea88e',
+}
+
+# Keep writable paths such as fedata/config, fedata/save, fedata/speeds,
+# fedata/stats/records.dat, and root-level ghosts and replays in GameData.
+DISC_ASSETS = {
+    '.': set(EXPECTED) | {
+        'ad', 'automenu.apm', 'automenu.exe', 'autorun', 'autorun.inf', 'autorun.tre',
+        'd3da.dll', 'ecat', 'edocs', 'eahelp.gid', 'eahelp.hlp', 'eauninst.dat',
+        'eauninst.dll', 'ereg', 'fileback.ser', 'gamedata', 'ip.exe', 'nfs3.ico',
+        'patch', 'readme.txt', 'redist', 'setup', 'utility', 'voodooa.dll',
+    },
+    'fedata': {'art', 'audio', 'menus', 'movies', 'plac', 'text'},
+    'fedata/stats': {'carspecs', 'prh'},
 }
 
 def status(value):
@@ -138,22 +153,104 @@ def unpack_car(archive):
         if original:
             shutil.copy2(original, archive.parent / target)
 
-def cache_valid(directory, image_hash):
+def disc_asset_paths(root):
+    for parent, names in DISC_ASSETS.items():
+        directory = root
+        for component in Path(parent).parts:
+            directory = find(directory, component)
+            if directory is None or not directory.is_dir():
+                break
+        else:
+            for path in directory.iterdir():
+                if path.name.casefold() in names:
+                    yield path.relative_to(root)
+
+
+def same_asset(original, target):
+    if original.is_symlink() or target.is_symlink():
+        return original.is_symlink() and target.is_symlink() and original.readlink() == target.readlink()
+    if original.is_dir() and target.is_dir():
+        names = {path.name for path in original.iterdir()}
+        return (names == {path.name for path in target.iterdir()}
+                and all(same_asset(original / name, target / name) for name in names))
+    return original.is_file() and target.is_file() and filecmp.cmp(original, target, shallow=False)
+
+
+def disc_inputs_valid(data):
+    return all((path := find(data, name)) and path.is_file() and digest(path) == expected
+               for name, expected in EXPECTED.items())
+
+
+def relocate_assets(directory, assets):
+    data = directory / 'GameData'
+    backups = directory / '.asset-migration'
+    with (directory / 'installation.json').open() as manifest:
+        fcntl.flock(manifest, fcntl.LOCK_EX)
+        copied = not assets.exists()
+        if copied:
+            status('Moving your imported game assets to Games…')
+            assets.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='.import-', dir=assets.parent) as temporary:
+                staged = Path(temporary) / 'GameData'
+                staged.mkdir()
+                for relative in disc_asset_paths(data):
+                    source, target = data / relative, staged / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if source.is_dir():
+                        shutil.copytree(source, target, symlinks=True)
+                    else:
+                        shutil.copy2(source, target)
+                staged.rename(assets)
+        if not assets.is_dir() or not disc_inputs_valid(assets):
+            raise RuntimeError(f'The imported game assets are incomplete: {assets}')
+        for relative in disc_asset_paths(assets):
+            link, target, backup = data / relative, assets / relative, backups / relative
+            if link.is_symlink():
+                if link.readlink() != target:
+                    raise RuntimeError(f'Unexpected game asset link: {link}')
+            else:
+                if link.exists():
+                    if backup.exists() or (not copied and not same_asset(link, target)):
+                        raise RuntimeError(f'Conflicting game asset copies were preserved: {link} and {target}')
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    link.rename(backup)
+                link.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    link.symlink_to(target, target_is_directory=target.is_dir())
+                except OSError:
+                    if backup.exists():
+                        backup.rename(link)
+                    raise
+            if backup.is_dir():
+                shutil.rmtree(backup)
+            elif backup.exists():
+                backup.unlink()
+        if backups.exists():
+            for parent, _, _ in os.walk(backups, topdown=False):
+                path = Path(parent)
+                if not any(path.iterdir()):
+                    path.rmdir()
+
+
+def cache_valid(directory, image_hash, assets=None):
     try:
         manifest = json.loads((directory / 'installation.json').read_text())
+        data = directory / 'GameData'
         return (manifest['disc_sha256'] == image_hash and manifest['format'] == 1
-                and (directory / 'GameData/install.win').is_file()
-                and all((p := find(directory / 'GameData', name)) and digest(p) == expected
-                        for name, expected in EXPECTED.items()))
+                and (data / 'install.win').is_file()
+                and ((assets is not None and assets.is_dir()) or disc_inputs_valid(data)))
     except (OSError, ValueError, KeyError):
         return False
 
-def prepare(image, resources, library, log):
+def prepare(image, resources, library, log, *, assets_root=None):
     path, stride, header = disc_source(image)
     status('Checking your NFS III disc…')
     image_hash = digest(path)
     directory = library / 'Installations' / image_hash
-    if cache_valid(directory, image_hash):
+    assets = assets_root / image_hash / 'GameData' if assets_root is not None else None
+    if cache_valid(directory, image_hash, assets):
+        if assets is not None:
+            relocate_assets(directory, assets)
         status('Using your prepared game.')
         return directory
     if directory.exists():
@@ -187,6 +284,8 @@ def prepare(image, resources, library, log):
             staging.rename(directory)
     finally:
         disc.stream.close()
+    if assets is not None:
+        relocate_assets(directory, assets)
     return directory
 
 
@@ -296,7 +395,8 @@ def main():
     args.cache_root.mkdir(exist_ok=True, parents=True)
     with (args.cache_root / 'launcher.log').open('w') as log:
         try:
-            directory = prepare(args.iso.resolve(), args.resources.resolve(), args.cache_root.resolve(), log)
+            directory = prepare(args.iso.resolve(), args.resources.resolve(), args.cache_root.resolve(), log,
+                                assets_root=Path.home() / 'Games' / 'NFS3HP')
             icon = directory / 'Game.png'
             if icon.is_file():
                 print('ICON: ' + str(icon), flush=True)

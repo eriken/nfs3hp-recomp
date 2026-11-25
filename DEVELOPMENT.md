@@ -39,6 +39,11 @@ The importer verifies the four original binaries before copying data, unpacks
 car archives, creates installation paths, and preserves an existing installation
 and its saves on repeat preparation. Original images are read only.
 
+The packaged macOS launcher keeps imported assets under `~/Games/NFS3HP`.
+Its Application Support installation keeps the original game paths through
+symbolic links for assets and retains the writable game data in place. The
+standalone importer above keeps the entire development installation in `local`.
+
 Use the printed directory in the next steps:
 
 ```sh
