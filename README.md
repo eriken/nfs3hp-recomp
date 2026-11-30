@@ -29,7 +29,8 @@ Saves, in-game settings, and local builds stay in
 `~/Library/Application Support/NFS3HP`. The launcher moves assets from an
 existing installation the next time you launch.
 
-The launcher is not notarized by Apple, so macOS may block it from opening.
+New GitHub releases are signed and notarized. macOS may block older
+non-notarized releases from opening.
 
 ## Make it comfortable
 

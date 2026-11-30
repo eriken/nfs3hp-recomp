@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 100
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.publication.outputs.publish }}
@@ -38,6 +38,7 @@ jobs:
           python3 tools/check_source_only.py
           python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Decide whether to publish
+        if: github.ref == 'refs/heads/main'
         id: publication
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -62,10 +63,85 @@ jobs:
         run: |
           brew install cmake
           python3 -m pip install -r requirements.txt
+      - name: Import Developer ID signing identity
+        if: steps.publication.outputs.publish == 'true'
+        id: signing
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        shell: bash
+        run: |
+          : "${CERTIFICATE:?Set MACOS_CERTIFICATE_P12_BASE64 in Actions secrets}"
+          : "${CERTIFICATE_PASSWORD:?Set MACOS_CERTIFICATE_PASSWORD in Actions secrets}"
+          umask 077
+          certificate_path="$(mktemp "$RUNNER_TEMP/developer-id.XXXXXXXX")"
+          trap 'rm -f "$certificate_path"' EXIT
+          printf '%s' "$CERTIFICATE" | base64 -D > "$certificate_path"
+          keychain="$RUNNER_TEMP/release-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate_path" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: / { print $2 }')"
+          if [[ ! "$identity" =~ ^[A-Fa-f0-9]{40}$ ]]; then
+            echo "::error::The PKCS#12 must contain exactly one valid Developer ID Application certificate and its private key"
+            exit 1
+          fi
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
       - name: Build and audit DMG
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: python3 tools/build_macos_release.py --version "$VERSION" --build-id "$GITHUB_SHA"
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          PUBLISH: ${{ steps.publication.outputs.publish }}
+        shell: bash
+        run: |
+          if [[ "$PUBLISH" == true ]]; then
+            : "${SIGNING_IDENTITY:?Developer ID signing identity is required}"
+            python3 tools/build_macos_release.py --version "$VERSION" --build-id "$GITHUB_SHA" --signing-identity "$SIGNING_IDENTITY"
+          else
+            python3 tools/build_macos_release.py --version "$VERSION" --build-id "$GITHUB_SHA"
+          fi
+      - name: Sign and notarize release DMG
+        if: steps.publication.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        shell: bash
+        run: |
+          : "${NOTARY_KEY:?Set MACOS_NOTARY_KEY_BASE64 in Actions secrets}"
+          : "${NOTARY_KEY_ID:?Set MACOS_NOTARY_KEY_ID in Actions secrets}"
+          : "${NOTARY_ISSUER_ID:?Set MACOS_NOTARY_ISSUER_ID in Actions secrets}"
+          umask 077
+          notary_dir="$(mktemp -d "$RUNNER_TEMP/notary.XXXXXXXX")"
+          trap 'rm -rf "$notary_dir"' EXIT
+          printf '%s' "$NOTARY_KEY" | base64 -D > "$notary_dir/key.p8"
+          auth=(--key "$notary_dir/key.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+
+          cd dist
+          dmg="nfs3hp-launcher-$VERSION-macos-arm64.dmg"
+          codesign --sign "$SIGNING_IDENTITY" --timestamp --identifier local.nfs3hp.launcher.dmg "$dmg"
+          submission="$(xcrun notarytool submit "$dmg" "${auth[@]}" --output-format json)"
+          submission_id="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' <<< "$submission")"
+          echo "Apple notarization submission: $submission_id"
+          if xcrun notarytool wait "$submission_id" "${auth[@]}" --timeout 50m --output-format json > "$notary_dir/result.json" &&
+             python3 -c 'import json, sys; result = json.load(sys.stdin); print(result); sys.exit(result.get("status") != "Accepted")' < "$notary_dir/result.json"; then
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            codesign --verify --verbose=2 "$dmg"
+            shasum -a 256 "$dmg" > "$dmg.sha256"
+          else
+            echo "::error::Apple notarization did not return Accepted for $submission_id"
+            if xcrun notarytool log "$submission_id" "${auth[@]}" "$notary_dir/log.json"; then
+              cat "$notary_dir/log.json"
+            fi
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: nfs3hp-launcher-${{ steps.version.outputs.version }}-macos-arm64
@@ -75,7 +151,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   release:
-    if: github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true'
+    if: needs.build.outputs.publish == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -96,4 +172,6 @@ jobs:
           if test -f "releases/$VERSION.md"; then
             notes=(--notes-file "releases/$VERSION.md")
           fi
-          gh release create "v$VERSION" dist/*.dmg dist/*.dmg.sha256 --target "$GITHUB_SHA" --title "NFS III Launcher $(date -u +%F)" "${notes[@]}"
+          dmg="nfs3hp-launcher-$VERSION-macos-arm64.dmg"
+          (cd dist && sha256sum --check "$dmg.sha256")
+          gh release create "v$VERSION" "dist/$dmg" "dist/$dmg.sha256" --target "$GITHUB_SHA" --title "NFS III Launcher $(date -u +%F)" "${notes[@]}"

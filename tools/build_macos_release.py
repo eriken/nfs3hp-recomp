@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build a game-free macOS ARM64 launcher distribution."""
 import argparse
-import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +18,7 @@ def main():
     parser.add_argument('--version', default='0.1.0-dev')
     parser.add_argument('--build-id', default=None)
     parser.add_argument('--sdl-source', type=Path)
+    parser.add_argument('--signing-identity', help='Developer ID Application identity')
     args = parser.parse_args()
     build_id = args.build_id or subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     work = ROOT / 'build-release'
@@ -44,8 +44,11 @@ def main():
          '-DCMAKE_PREFIX_PATH=' + str(sdl_prefix)])
     run(['cmake', '--build', runtime, '--parallel', '4'])
     run(['ctest', '--test-dir', runtime, '--output-on-failure'])
-    run([sys.executable, ROOT / 'tools/package_macos.py', '--build', runtime, '--sdl-prefix', sdl_prefix,
-         '--version', args.version, '--build-id', build_id])
+    package_command = [sys.executable, ROOT / 'tools/package_macos.py', '--build', runtime,
+                       '--sdl-prefix', sdl_prefix, '--version', args.version, '--build-id', build_id]
+    if args.signing_identity:
+        package_command.extend(['--signing-identity', args.signing_identity])
+    run(package_command)
     folder = ROOT / 'dist' / ('nfs3hp-launcher-' + args.version + '-macos-arm64')
     run([sys.executable, ROOT / 'tools/audit_release.py', '--directory', folder])
     run([sys.executable, ROOT / 'tools/create_dmg.py', '--directory', folder])

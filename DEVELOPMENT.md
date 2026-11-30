@@ -107,7 +107,8 @@ directories, binaries, media, and embedded executable segment arrays. The launch
 ## Automated launcher builds
 
 Every push to `main` builds and checks the launcher and uploads the DMG as an
-Actions artifact. Change the root `VERSION` file (X.Y.Z) to publish a new release.
+Actions artifact. To publish a new release, update the root `VERSION` file
+(X.Y.Z) and push the change to `main`.
 The workflow uses GitHub’s macOS 15 Apple Silicon runner and also explicitly
 checks that the host is ARM64. SDL is built from the pinned source commit;
 only the handwritten runtime is compiled in CI. No game disc is supplied.
@@ -121,11 +122,28 @@ installation notes, a file manifest, and an Applications shortcut. Its mounted
 contents are audited again before upload. Duplicate version tags fail rather
 than replacing an existing release. Use a new version for each release.
 
-Actions → Apple Silicon launcher → Run workflow builds the current VERSION
-and retains artifacts for 30 days. Leave **publish** unchecked for a build only;
-check it to explicitly publish the current version. Builds require no
-Apple secrets: apps are ad-hoc signed and are not notarized. Developer ID signing
-and notarization can be added when Apple credentials are available.
+Actions → Apple Silicon launcher → Run workflow builds the current VERSION and
+retains artifacts for 30 days. Select **publish** on `main` to explicitly publish
+the current version. Build-only runs use ad-hoc signing.
+
+For publication, the workflow signs the launcher and DMG with Developer ID,
+submits the DMG to Apple for notarization, then staples and verifies Apple's
+ticket. It publishes the DMG and its final SHA-256 checksum once those steps
+succeed.
+
+Set the following repository secrets under **Settings → Secrets and variables
+→ Actions** before publishing a release.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12_BASE64` | Base64-encoded password-protected PKCS#12 export containing a Developer ID Application certificate and its private key |
+| `MACOS_CERTIFICATE_PASSWORD` | Password used when exporting the PKCS#12 file |
+| `MACOS_NOTARY_KEY_BASE64` | Base64-encoded App Store Connect team API private key (`.p8`) for the same Apple Developer team |
+| `MACOS_NOTARY_KEY_ID` | App Store Connect API key ID |
+| `MACOS_NOTARY_ISSUER_ID` | App Store Connect team API issuer ID |
+
+On macOS, use `base64 -i PATH_TO_FILE` to encode each file before saving it as
+a secret.
 
 For a local DMG build, install requirements.txt in an ARM64 Python environment
 and run `python tools/build_macos_release.py --version 0.1.0`. The script builds

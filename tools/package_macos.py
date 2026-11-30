@@ -10,7 +10,6 @@ import re
 import runpy
 import shutil
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,7 +18,7 @@ def run(args):
     subprocess.run([str(arg) for arg in args], check=True)
 
 
-def package(build, sdl, version, build_id, destination):
+def package(build, sdl, version, build_id, destination, signing_identity=None):
     if not re.fullmatch(r'v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?', version):
         raise ValueError('Use a semantic release version.')
     folder = destination / ('nfs3hp-launcher-' + version + '-macos-arm64')
@@ -90,10 +89,17 @@ def package(build, sdl, version, build_id, destination):
             'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True}
     (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
     run(['/usr/bin/install_name_tool', '-id', '@rpath/libSDL3.0.dylib', contents / 'Frameworks/libSDL3.0.dylib'])
+    sign = ['/usr/bin/codesign', '--force', '--sign', signing_identity or '-']
+    if signing_identity:
+        sign.append('--timestamp')
     for library in app.rglob('*.dylib'):
-        run(['/usr/bin/codesign', '--force', '--sign', '-', library])
-    run(['/usr/bin/codesign', '--force', '--sign', '-', app])
-    (folder / 'README.txt').write_text('''NFS III Launcher — experimental Apple Silicon release
+        run([*sign, library])
+    if signing_identity:
+        sign.extend(['--options', 'runtime'])
+    run([*sign, app])
+    signing_notice = ('The launcher is signed with Developer ID.' if signing_identity
+                      else 'The launcher is ad-hoc signed.')
+    (folder / 'README.txt').write_text(f'''NFS III Launcher — experimental Apple Silicon release
 
 Requires macOS 15 or later and Apple's Command Line Tools.
 Open NFS III Launcher.app, choose your Need for Speed III disc image or CUE file, and press Launch.
@@ -106,8 +112,8 @@ Saves, in-game settings, and local builds stay in ~/Library/Application Support/
 Later launches and rebuilds use the cached installation.
 Only the documented NFS III PC revision is currently supported.
 
-This experimental release is ad-hoc signed. Developer ID signing and notarization
-are not configured. Rendering limitations and source notices are documented at
+{signing_notice}
+Rendering limitations and source notices are documented at
 https://github.com/eriken/nfs3hp-recomp
 ''')
     manifest = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -123,8 +129,10 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('--build-id', required=True)
     parser.add_argument('--destination', type=Path, default=ROOT / 'dist')
+    parser.add_argument('--signing-identity', help='Developer ID Application identity')
     args = parser.parse_args()
-    print(package(args.build.resolve(), args.sdl_prefix.resolve(), args.version, args.build_id, args.destination.resolve()))
+    print(package(args.build.resolve(), args.sdl_prefix.resolve(), args.version, args.build_id,
+                  args.destination.resolve(), signing_identity=args.signing_identity))
 
 if __name__ == '__main__':
     main()
