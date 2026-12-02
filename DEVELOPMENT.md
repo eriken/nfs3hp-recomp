@@ -117,10 +117,10 @@ Every successful version bump publishes an experimental `vX.Y.Z` GitHub release
 containing the compressed DMG and its SHA-256 checksum. Release titles use
 `NFS III Launcher YYYY-MM-DD` with the UTC publication date; the tag identifies
 the version. Keep `releases/X.Y.Z.md` focused on a short, player-friendly
-description of what changed. The DMG contains the app,
-installation notes, a file manifest, and an Applications shortcut. Its mounted
-contents are audited again before upload. Duplicate version tags fail rather
-than replacing an existing release. Use a new version for each release.
+description of what changed. The DMG contains the app and an Applications
+shortcut. The workflow audits its mounted contents against the build manifest
+before upload. Duplicate version tags fail rather than replacing an existing
+release. Use a new version for each release.
 
 Actions → Apple Silicon launcher → Run workflow builds the current VERSION and
 retains artifacts for 30 days. Select **publish** on `main` to explicitly publish

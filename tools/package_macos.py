@@ -97,25 +97,6 @@ def package(build, sdl, version, build_id, destination, signing_identity=None):
     if signing_identity:
         sign.extend(['--options', 'runtime'])
     run([*sign, app])
-    signing_notice = ('The launcher is signed with Developer ID.' if signing_identity
-                      else 'The launcher is ad-hoc signed.')
-    (folder / 'README.txt').write_text(f'''NFS III Launcher — experimental Apple Silicon release
-
-Requires macOS 15 or later and Apple's Command Line Tools.
-Open NFS III Launcher.app, choose your Need for Speed III disc image or CUE file, and press Launch.
-The first launch builds the private game component locally and may take a few minutes.
-The app offers Apple's build-tool installer if those tools are missing. Homebrew is not needed.
-
-No game assets, original executables, or generated game code are in this download.
-Imported game assets live in ~/Games/NFS3HP.
-Saves, in-game settings, and local builds stay in ~/Library/Application Support/NFS3HP.
-Later launches and rebuilds use the cached installation.
-Only the documented NFS III PC revision is currently supported.
-
-{signing_notice}
-Rendering limitations and source notices are documented at
-https://github.com/eriken/nfs3hp-recomp
-''')
     manifest = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(folder.rglob('*')) if p.is_file()}
     (folder / 'release-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

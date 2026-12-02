@@ -5,15 +5,17 @@ import hashlib
 from pathlib import Path
 import plistlib
 import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from .audit_release import audit
+else:
+    from audit_release import audit
 
 
 def create(directory):
     directory = directory.resolve()
-    subprocess.run([sys.executable, ROOT/'tools/audit_release.py', '--directory', directory], check=True)
+    manifest = audit(directory)
     dmg = directory.parent/(directory.name+'.dmg')
     if dmg.exists():
         raise ValueError('DMG already exists: '+str(dmg))
@@ -21,6 +23,7 @@ def create(directory):
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp)/'image'
         subprocess.run(['/usr/bin/ditto', directory, stage], check=True)
+        (stage/'release-manifest.json').unlink()
         (stage/'Applications').symlink_to('/Applications', target_is_directory=True)
         subprocess.run(['/usr/bin/hdiutil', 'create', '-volname', 'NFS III Launcher',
                         '-srcfolder', stage, '-format', 'UDZO', dmg], check=True)
@@ -29,7 +32,7 @@ def create(directory):
     entities = mounted['system-entities']
     mount = next(Path(e['mount-point']) for e in entities if e.get('mount-point'))
     try:
-        subprocess.run([sys.executable, ROOT/'tools/audit_release.py', '--directory', mount], check=True)
+        audit(mount, manifest=manifest)
         if not (mount/'Applications').is_symlink():
             raise ValueError('Applications shortcut missing')
     finally:

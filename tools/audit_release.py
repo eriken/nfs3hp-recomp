@@ -15,10 +15,12 @@ ALLOWED_NATIVE = {'Contents/MacOS/NFS3HPLauncher', 'Contents/Frameworks/libSDL3.
 MAGIC = (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'!<arch>\n')
 
 
-def audit(folder):
+def audit(folder, *, manifest=None):
     app = folder / 'NFS III Launcher.app'
-    manifest = json.loads((folder / 'release-manifest.json').read_text())
-    actual = {str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file()} - {'release-manifest.json'}
+    actual = {str(p.relative_to(folder)) for p in folder.rglob('*') if p.is_file()}
+    if manifest is None:
+        manifest = json.loads((folder / 'release-manifest.json').read_text())
+        actual.discard('release-manifest.json')
     if actual != set(manifest):
         raise ValueError('Release file list does not match its manifest.')
     for name, expected in manifest.items():
@@ -48,6 +50,7 @@ def audit(folder):
         raise ValueError('Generated game code in runtime archive.')
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True)
     print('Release audit passed: ARM64 launcher/runtime only; no game inputs or generated game translation.')
+    return manifest
 
 
 def main():
