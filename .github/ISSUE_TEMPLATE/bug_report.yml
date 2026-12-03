@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a problem with the launcher or the game on your Mac.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! **Please don't attach or link game files**: no disc
+        images (ISO/BIN/CUE), EXE/DLL files, game data (VIV, FSH, QFS, BNK…),
+        or compiled game builds. They are copyrighted by Electronic Arts, and
+        posts that include them will be removed. Screenshots, crash logs, and
+        launcher logs are welcome.
+  - type: checkboxes
+    id: no-game-files
+    attributes:
+      label: Before you post
+      options:
+        - label: This report contains no game files, disc images, or links to them.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version
+      description: Shown in the launcher, or in the DMG file name.
+      placeholder: e.g. 0.1.16
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: e.g. MacBook Air M2, macOS 15.5
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste any error text, crash report, or launcher log output.
+      render: text

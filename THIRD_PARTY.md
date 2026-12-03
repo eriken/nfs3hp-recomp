@@ -19,6 +19,10 @@ upstream code.
 - SDL3 and OpenGL are linked dependencies, not bundled binaries in this repository.
   SDL3 licensing: https://github.com/libsdl-org/SDL/blob/main/LICENSE.txt
 
+This project is unofficial and is not affiliated with, endorsed by, or sponsored
+by Electronic Arts Inc. Need for Speed, Hot Pursuit, and Electronic Arts are
+trademarks of Electronic Arts Inc., used only to identify the compatible game.
+
 Need for Speed III and its original executable, sound, graphics, disc data,
 and other game material are not licensed by this repository. They are supplied
 locally by the user and are excluded from this repository, along with the

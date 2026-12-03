@@ -4,7 +4,8 @@ Play the original **Windows PC edition of Need for Speed III: Hot Pursuit
 (1998)** on an Apple Silicon Mac, with a native Mac launcher. No Windows, Wine,
 or Rosetta is needed.
 
-This is an **experimental port**, with some rough edges still to work out.
+This is an **experimental, unofficial fan project**, with some rough edges still
+to work out. It is not affiliated with or endorsed by Electronic Arts.
 
 ## Get started
 
@@ -65,3 +66,15 @@ with macOS improvements carried over from our NFS II SE project. See
 [THIRD_PARTY.md](THIRD_PARTY.md) for source credits and notices. Upstream supplied
 no top-level license; this repository does not assign a new blanket license to
 inherited code.
+
+## Legal
+
+This is an unofficial, non-commercial fan project. It is not affiliated with,
+endorsed by, or sponsored by Electronic Arts Inc. Need for Speed, Hot Pursuit,
+and Electronic Arts are trademarks of Electronic Arts Inc. and are used here
+only to describe which game this launcher works with.
+
+This repository and its downloads contain no game code, graphics, sound, or
+other game data. You need your own legally obtained copy of the PC game. Please
+do not share game files, disc images, or compiled game builds in issues, pull
+requests, or discussions.
