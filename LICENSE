@@ -27,8 +27,3 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-Files that carry their own license notice, such as include/sse2neon.h (MIT)
-and disasm/pefile.py, remain under those terms; see THIRD_PARTY.md. This
-license does not cover Need for Speed III or any other game material, which
-are not part of this repository.
