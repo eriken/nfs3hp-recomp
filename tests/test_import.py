@@ -139,6 +139,87 @@ class DiscTests(unittest.TestCase):
                     self.assertEqual((data / name).stat().st_ino, originals[name])
                     self.assertFalse((assets / name).exists())
 
+    def test_uninstall_removes_assets_keeps_saves_and_reimport_restores(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image = root / 'test.iso'
+            expected = synthetic_disc(image)
+            (root / 'install.win').write_text('synthetic paths\n')
+            library = root / 'library'
+            assets_root = root / 'Games' / 'NFS3HP'
+            with patch.dict(backend.EXPECTED, expected, clear=True):
+                prepared = backend.prepare(image, root, library, io.StringIO(), assets_root=assets_root)
+                assets = assets_root / prepared.name / 'GameData'
+                save = prepared / 'GameData/player.save'
+                save.write_bytes(b'Keep my progress')
+                build = prepared / 'bin/nfs3hp'
+                build.parent.mkdir()
+                build.write_bytes(b'private build')
+                (assets_root / '.DS_Store').write_bytes(b'finder')
+
+                removed, kept = backend.uninstall(assets_root)
+                self.assertEqual((removed, kept), ([assets_root / prepared.name], []))
+                self.assertFalse(assets_root.exists())
+                self.assertTrue((root / 'Games').is_dir())
+                self.assertEqual(save.read_bytes(), b'Keep my progress')
+                self.assertEqual(build.read_bytes(), b'private build')
+                self.assertEqual((prepared / 'GameData/install.win').read_text(), 'synthetic paths\n')
+                self.assertIsNone(backend.prepared_installation(library, prepared.name, assets_root))
+                self.assertEqual(backend.uninstall(assets_root), ([], []))
+
+                again = backend.prepare(image, root, library, io.StringIO(), assets_root=assets_root)
+                self.assertEqual(again, prepared)
+                self.assertTrue(backend.disc_inputs_valid(assets))
+                self.assertEqual((prepared / 'GameData/GAMEDATA').readlink(), assets / 'GAMEDATA')
+                self.assertFalse((assets / 'install.win').exists())
+                self.assertEqual([path.name for path in assets.parent.iterdir()], ['GameData'])
+                self.assertEqual(save.read_bytes(), b'Keep my progress')
+                self.assertEqual(build.read_bytes(), b'private build')
+
+    def test_uninstall_leaves_unrecognized_items_and_refuses_symlinked_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            assets_root = root / 'Games' / 'NFS3HP'
+            ours = assets_root / ('a' * 64) / 'GameData'
+            ours.mkdir(parents=True)
+            (ours / 'nfs3.exe').write_bytes(b'synthetic')
+            notes = assets_root / 'notes.txt'
+            notes.write_text('mine')
+            elsewhere = root / 'elsewhere'
+            elsewhere.mkdir()
+            (elsewhere / 'keep').write_text('keep')
+            linked = assets_root / ('b' * 64)
+            linked.symlink_to(elsewhere, target_is_directory=True)
+
+            removed, kept = backend.uninstall(assets_root)
+            self.assertEqual(removed, [assets_root / ('a' * 64)])
+            self.assertEqual(sorted(kept), sorted([notes, linked]))
+            self.assertEqual(notes.read_text(), 'mine')
+            self.assertEqual((elsewhere / 'keep').read_text(), 'keep')
+
+            redirected = root / 'Redirected' / 'NFS3HP'
+            redirected.parent.mkdir()
+            redirected.symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, 'nothing was removed'):
+                backend.uninstall(redirected)
+            self.assertEqual((elsewhere / 'keep').read_text(), 'keep')
+
+    def test_uninstall_command_uses_games_folder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            assets = root / 'Games/NFS3HP' / ('c' * 64) / 'GameData'
+            assets.mkdir(parents=True)
+            state = root / 'Library/Application Support/NFS3HP'
+            (state / 'Installations').mkdir(parents=True)
+            args = ['backend.py', '--uninstall', '--resources', str(root), '--cache-root', str(state)]
+            output = io.StringIO()
+            with (patch('sys.argv', args), patch.object(Path, 'home', return_value=root),
+                  patch('sys.stdout', output)):
+                self.assertEqual(backend.main(), 0)
+            self.assertFalse((root / 'Games/NFS3HP').exists())
+            self.assertTrue((state / 'Installations').is_dir())
+            self.assertIn('STATUS: Game files removed. Your saves and settings were kept.', output.getvalue())
+
     def test_unsupported_revision_creates_no_installation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -170,6 +251,29 @@ class DiscTests(unittest.TestCase):
                     self.assertEqual(backend.main(), 0)
                 self.assertEqual(build.call_args.args[:2], (prepared, root.resolve()))
                 self.assertEqual(launch.call_args.args[0], [str(root / 'game'), str(prepared / 'GameData')])
+
+    def test_build_only_imports_and_builds_without_running_game(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            image = root / 'test.iso'
+            expected = synthetic_disc(image)
+            (root / 'install.win').write_text('synthetic paths\n')
+            library = root / 'library'
+            args = ['backend.py', '--iso', str(image), '--build-only',
+                    '--resources', str(root), '--cache-root', str(library)]
+            output = io.StringIO()
+            with (patch.dict(backend.EXPECTED, expected, clear=True),
+                  patch('sys.argv', args), patch('sys.stdout', output),
+                  patch.object(Path, 'home', return_value=root),
+                  patch.object(backend, 'build_game') as build,
+                  patch.object(backend, 'game_bundle', return_value=root / 'game') as bundle,
+                  patch.object(backend.subprocess, 'run', side_effect=AssertionError('Game was started'))):
+                self.assertEqual(backend.main(), 0)
+            prepared = library / 'Installations' / backend.digest(image)
+            self.assertEqual(build.call_args.args[0], prepared)
+            self.assertEqual(bundle.call_args.args[0], prepared)
+            self.assertTrue((root / 'Games/NFS3HP' / prepared.name / 'GameData').is_dir())
+            self.assertIn('STATUS: Your game is built. Press Launch to play.', output.getvalue())
 
     def test_truncated_image_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

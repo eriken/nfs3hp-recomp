@@ -17,18 +17,23 @@ the launcher checks compatibility before importing it.
 2. Open the DMG and drag **NFS III Launcher** into Applications, then open it.
 3. Click **Choose Disc…** and select your CUE/BIN or ISO image. Keep a CUE file
    beside its matching BIN file.
-4. Click **Launch**. If prompted, use **Install Build Tools…** to install Apple’s
-   Command Line Tools, then try Launch again. Homebrew is not needed.
+4. Click **Build**. If prompted, use **Install Build Tools…** to install Apple’s
+   Command Line Tools, then try Build again. Homebrew is not needed.
+5. When the build is done, the button changes to **Launch**. Click it to play.
 
-The first launch prepares the game from your disc and can take a few minutes.
-Later launches and rebuilds use the imported files. Your original disc image is
-only read during import.
+Building imports your disc and compiles the game locally, which can take a few
+minutes. Later launches use the imported files, and your original disc image is
+only read during import. After a launcher update you may be asked to build again.
 
 **The download does not include the game.** It creates a playable version locally
 from your supported disc. Imported game assets live in `~/Games/NFS3HP`.
 Saves, in-game settings, and local builds stay in
 `~/Library/Application Support/NFS3HP`. The launcher moves assets from an
 existing installation the next time you launch.
+
+To free up space, choose **Uninstall Game Files…** in the launcher. It deletes
+only `~/Games/NFS3HP`; your saves and settings stay. To play again, click
+**Build**; if your disc image has moved, choose it again first.
 
 New GitHub releases are signed and notarized. macOS may block older
 non-notarized releases from opening.

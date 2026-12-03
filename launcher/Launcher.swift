@@ -12,13 +12,22 @@ final class LauncherModel: ObservableObject {
     @Published var error: String?
     @Published var needsTools = false
     @Published var gameIcon: NSImage?
+    @Published private(set) var hasGameFiles = false
+    @Published private(set) var isBuilt = false
     @Published fileprivate var selection = MenuItem.disc
     let gamepad = LauncherGamepad()
 
     let library = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("NFS3HP", isDirectory: true)
+    let gameFiles = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Games/NFS3HP", isDirectory: true)
 
     var discName: String? { iso?.lastPathComponent ?? (preparedDiscID == nil ? nil : "Imported disc") }
+    /// The disc is not imported yet (first run, or after uninstalling).
+    var needsImport: Bool { preparedDiscID == nil && iso != nil }
+    /// Build imports the disc if needed and compiles the game; Launch only runs it.
+    var needsBuild: Bool { needsImport || (preparedDiscID != nil && !isBuilt) }
+    var readyStatus: String { needsBuild ? "Ready to build your game." : "Ready to launch." }
 
     init() {
         let defaults = UserDefaults.standard
@@ -37,8 +46,104 @@ final class LauncherModel: ObservableObject {
             preparedDiscID = legacyID
             defaults.set(legacyID, forKey: "preparedDiscID")
         }
+        refreshGameFiles()
         if discName != nil {
-            status = "Ready to launch."
+            status = readyStatus
+        }
+    }
+
+    func refreshGameFiles() {
+        hasGameFiles = FileManager.default.fileExists(atPath: gameFiles.path)
+        isBuilt = Self.buildIsCurrent(library: library, discID: preparedDiscID)
+    }
+
+    /// Mirrors the backend's build cache: a compiled game exists for this launcher's build ID.
+    /// The backend still verifies hashes and rebuilds if anything is off.
+    private static func buildIsCurrent(library: URL, discID: String?) -> Bool {
+        struct Stamp: Decodable { let build_id: String }
+        guard let discID, let resources = Bundle.main.resourceURL else { return false }
+        let directory = library.appendingPathComponent("Installations/\(discID)", isDirectory: true)
+        let decoder = JSONDecoder()
+        guard let release = try? Data(contentsOf: resources.appendingPathComponent("release.json")),
+              let expected = try? decoder.decode(Stamp.self, from: release),
+              let stamp = try? Data(contentsOf: directory.appendingPathComponent("native-build.json")),
+              let built = try? decoder.decode(Stamp.self, from: stamp) else { return false }
+        return built.build_id == expected.build_id
+            && FileManager.default.fileExists(atPath: directory.appendingPathComponent("bin/nfs3hp").path)
+    }
+
+    private func gameFilesSize() -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        guard let files = FileManager.default.enumerator(at: gameFiles, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in files {
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    func confirmUninstall() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Remove the imported game files?"
+        let size = ByteCountFormatter.string(fromByteCount: gameFilesSize(), countStyle: .file)
+        alert.informativeText = """
+            This deletes the game files copied from your disc to ~/Games/NFS3HP (\(size)).
+
+            Your saves, settings, and launcher preferences are kept. To play again, press Build; the game files are restored from your disc and your progress is still there.
+            """
+        alert.addButton(withTitle: "Remove Game Files").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    func uninstall() {
+        guard !busy, let resources = Bundle.main.resourceURL else { return }
+        busy = true
+        error = nil
+        status = "Removing the imported game files…"
+        let library = library
+        Task.detached { [self] in
+            let task = Process()
+            let pipe = Pipe()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            task.arguments = [resources.appendingPathComponent("backend.py").path, "--uninstall",
+                              "--resources", resources.path, "--cache-root", library.path]
+            task.standardOutput = pipe
+            task.standardError = pipe
+            var output = ""
+            var failure: String?
+            do {
+                try task.run()
+                output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                task.waitUntilExit()
+                if task.terminationStatus != 0 { failure = "The game files could not be removed. Open the log for details." }
+            } catch {
+                failure = error.localizedDescription
+            }
+            let lines = output.split(separator: "\n").map(String.init)
+            let reported = lines.last { $0.hasPrefix("STATUS: ") }.map { String($0.dropFirst(8)) }
+            let reportedError = lines.last { $0.hasPrefix("ERROR: ") }.map { String($0.dropFirst(7)) }
+            let message = reportedError ?? failure
+            await MainActor.run {
+                self.busy = false
+                self.refreshGameFiles()
+                if let message {
+                    self.error = message
+                    self.status = "Uninstall failed."
+                    return
+                }
+                // The prepared game needs its files again; the next launch re-imports the disc.
+                self.preparedDiscID = nil
+                UserDefaults.standard.set("", forKey: "preparedDiscID")
+                self.refreshGameFiles()
+                if let iso = self.iso, !FileManager.default.fileExists(atPath: iso.path) {
+                    self.iso = nil
+                    UserDefaults.standard.removeObject(forKey: "lastISO")
+                }
+                self.status = reported ?? "Game files removed."
+            }
         }
     }
 
@@ -75,7 +180,7 @@ final class LauncherModel: ObservableObject {
         iso = selected
         preparedDiscID = nil
         error = nil
-        status = "Ready to launch."
+        status = readyStatus
         UserDefaults.standard.set(selected.path, forKey: "lastISO")
         UserDefaults.standard.set("", forKey: "preparedDiscID")
         return true
@@ -91,10 +196,12 @@ final class LauncherModel: ObservableObject {
         } else {
             return
         }
+        // Build imports and compiles, then stops; the next press launches.
+        let buildOnly = needsBuild
         busy = true
         error = nil
         needsTools = false
-        status = "Preparing to launch…"
+        status = buildOnly ? "Preparing to build…" : "Preparing to launch…"
         let library = library
         Task.detached { [self] in
             let tools = Process()
@@ -123,6 +230,7 @@ final class LauncherModel: ObservableObject {
                 if !playIdleDemo { task.arguments?.append("--disable-idle-demo") }
                 if disableIntro { task.arguments?.append("--disable-intro") }
                 task.arguments?.append(contentsOf: ["--night-visibility", String(Int(nightVisibility.rounded()))])
+                if buildOnly { task.arguments?.append("--build-only") }
                 task.standardOutput = pipe
                 task.standardError = pipe
                 try task.run()
@@ -140,6 +248,7 @@ final class LauncherModel: ObservableObject {
                                 if Self.isDiscID(id) {
                                     self.preparedDiscID = id
                                     UserDefaults.standard.set(id, forKey: "preparedDiscID")
+                                    self.refreshGameFiles()
                                 }
                             }
                             if line.hasPrefix("ICON: "), let image = NSImage(contentsOfFile: String(line.dropFirst(6))) {
@@ -158,6 +267,11 @@ final class LauncherModel: ObservableObject {
                 task.waitUntilExit()
                 await MainActor.run {
                     self.busy = false
+                    self.refreshGameFiles()
+                    if task.terminationStatus == 0 && buildOnly && !self.isBuilt {
+                        self.error = "The build finished but the game was not found. Open the log for details."
+                        self.status = "Build failed."
+                    }
                     NSApp.unhide(nil)
                     NSApp.activate(ignoringOtherApps: true)
                     if task.terminationStatus != 0 && self.error == nil {
@@ -193,6 +307,7 @@ private enum MenuItem: String, CaseIterable {
     case demo = "Idle demo"
     case night = "Night visibility"
     case tools = "Install Build Tools…"
+    case uninstall = "Uninstall Game Files…"
     case log = "Open Log"
     case launch = "Launch"
 }
@@ -218,6 +333,7 @@ struct LauncherView: View {
         MenuItem.allCases.filter { item in
             switch item {
             case .tools: model.needsTools
+            case .uninstall: model.hasGameFiles
             case .log: model.error != nil
             default: true
             }
@@ -306,7 +422,7 @@ struct LauncherView: View {
             activate(.launch)
             menuFocused = true
         } label: {
-            Text(MenuItem.launch.rawValue)
+            Text(model.needsBuild ? "Build" : MenuItem.launch.rawValue)
                 .font(.system(size: 21, weight: .black))
                 .foregroundStyle(Color(red: 0.10, green: 0.07, blue: 0.04))
                 .frame(width: 354, height: 54)
@@ -398,6 +514,10 @@ struct LauncherView: View {
             model.launch(fullscreen: fullscreen, playIdleDemo: playIdleDemo,
                          disableIntro: disableIntro, nightVisibility: nightPresets[nightIndex])
         case .tools where adjustment == nil: model.installTools()
+        case .uninstall where adjustment == nil:
+            model.gamepad.suspend()
+            if model.confirmUninstall() { model.uninstall() }
+            menuFocused = true
         case .log where adjustment == nil: model.openLog()
         default: break
         }

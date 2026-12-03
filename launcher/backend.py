@@ -232,15 +232,19 @@ def relocate_assets(directory, assets):
                     path.rmdir()
 
 
-def cache_valid(directory, image_hash, assets=None):
+def installation_state_valid(directory, image_hash):
+    """Whether saves, settings, and installer paths for this disc are intact."""
     try:
         manifest = json.loads((directory / 'installation.json').read_text())
-        data = directory / 'GameData'
         return (manifest['disc_sha256'] == image_hash and manifest['format'] == 1
-                and (data / 'install.win').is_file()
-                and ((assets is not None and assets.is_dir()) or disc_inputs_valid(data)))
+                and (directory / 'GameData' / 'install.win').is_file())
     except (OSError, ValueError, KeyError):
         return False
+
+
+def cache_valid(directory, image_hash, assets=None):
+    return (installation_state_valid(directory, image_hash)
+            and ((assets is not None and assets.is_dir()) or disc_inputs_valid(directory / 'GameData')))
 
 
 def prepared_installation(library, image_hash, assets_root):
@@ -256,6 +260,30 @@ def prepared_installation(library, image_hash, assets_root):
     return None
 
 
+def extract_disc(disc, data):
+    disc.extract(disc.root, data)
+    status('Preparing cars and installation paths…')
+    cars = find(find(data, 'gamedata'), 'carmodel')
+    for car in cars.iterdir():
+        if car.is_dir() and (archive := find(car, 'car.viv')):
+            unpack_car(archive)
+
+
+def restore_assets(disc, assets):
+    """Re-extract removed game assets without touching saves or settings."""
+    status('Restoring your game files from the disc…')
+    assets.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.import-', dir=assets.parent) as temporary:
+        extracted, staged = Path(temporary) / 'Extracted', Path(temporary) / 'GameData'
+        extract_disc(disc, extracted)
+        staged.mkdir()
+        for relative in disc_asset_paths(extracted):
+            target = staged / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (extracted / relative).rename(target)
+        staged.rename(assets)
+
+
 def prepare(image, resources, library, log, *, assets_root=None):
     path, stride, header = disc_source(image)
     status('Checking your NFS III disc…')
@@ -265,7 +293,10 @@ def prepare(image, resources, library, log, *, assets_root=None):
         return prepared
     directory = library / 'Installations' / image_hash
     assets = assets_root / image_hash / 'GameData' if assets_root is not None else None
-    if directory.exists():
+    # After an uninstall only the game assets are gone; saves and settings remain.
+    restoring = (directory.exists() and assets is not None and not assets.exists()
+                 and not assets.is_symlink() and installation_state_valid(directory, image_hash))
+    if directory.exists() and not restoring:
         raise ValueError('This prepared installation is incomplete. Its files were preserved; see the log before repairing it.')
     disc = Disc(path, stride, header)
     try:
@@ -273,32 +304,56 @@ def prepare(image, resources, library, log, *, assets_root=None):
         for name, expected in EXPECTED.items():
             if name not in entries or hashlib.sha256(disc.file(entries[name])).hexdigest() != expected:
                 raise ValueError('This is not the supported NFS III PC disc revision. Choose your original NFS3.CUE or matching ISO.')
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='import-', dir=directory.parent) as temporary:
-            staging = Path(temporary)
-            data = staging / 'GameData'
-            status('Importing your disc into the private game library…')
-            disc.extract(disc.root, data)
-            status('Preparing cars and installation paths…')
-            cars = find(find(data, 'gamedata'), 'carmodel')
-            for car in cars.iterdir():
-                if car.is_dir() and (archive := find(car, 'car.viv')):
-                    unpack_car(archive)
-            # Preserve the installer's line order; the engine addresses these by index.
-            shutil.copy2(resources / 'install.win', data / 'install.win')
-            icon = find(data, 'nfs3.ico')
-            if icon:
-                try:
-                    subprocess.run([sys.executable, str(resources / 'convert_disc_icon.py'), '--ico', str(icon), '--output', str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
-                except (OSError, subprocess.CalledProcessError) as error:
-                    print('Optional icon conversion: ' + str(error), file=log)
-            (staging / 'installation.json').write_text(json.dumps({'format': 1, 'disc_sha256': image_hash}, indent=2))
-            staging.rename(directory)
+        if restoring:
+            restore_assets(disc, assets)
+        else:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='import-', dir=directory.parent) as temporary:
+                staging = Path(temporary)
+                data = staging / 'GameData'
+                status('Importing your disc into the private game library…')
+                extract_disc(disc, data)
+                # Preserve the installer's line order; the engine addresses these by index.
+                shutil.copy2(resources / 'install.win', data / 'install.win')
+                icon = find(data, 'nfs3.ico')
+                if icon:
+                    try:
+                        subprocess.run([sys.executable, str(resources / 'convert_disc_icon.py'), '--ico', str(icon), '--output', str(staging)], stdout=log, stderr=subprocess.STDOUT, check=True)
+                    except (OSError, subprocess.CalledProcessError) as error:
+                        print('Optional icon conversion: ' + str(error), file=log)
+                (staging / 'installation.json').write_text(json.dumps({'format': 1, 'disc_sha256': image_hash}, indent=2))
+                staging.rename(directory)
     finally:
         disc.stream.close()
     if assets is not None:
         relocate_assets(directory, assets)
     return directory
+
+
+def uninstall(assets_root):
+    """Delete the imported game assets under ~/Games/NFS3HP.
+
+    Saves, settings, and private builds in Application Support are kept, so
+    choosing the disc again restores the assets and resumes where the player
+    left off. Anything in the folder the launcher did not create is left alone.
+    """
+    if not assets_root.exists() and not assets_root.is_symlink():
+        return [], []
+    if assets_root.is_symlink() or not assets_root.is_dir():
+        raise RuntimeError(f'Unexpected game folder; nothing was removed: {assets_root}')
+    removed, kept = [], []
+    for path in sorted(assets_root.iterdir()):
+        ours = re.fullmatch(r'[0-9a-f]{64}', path.name) or path.name.startswith('.import-')
+        if path.name == '.DS_Store' and path.is_file() and not path.is_symlink():
+            path.unlink()
+        elif ours and path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+            removed.append(path)
+        else:
+            kept.append(path)
+    if not kept:
+        assets_root.rmdir()
+    return removed, kept
 
 
 def run(command, log, env=None):
@@ -325,9 +380,9 @@ def build_game(directory, resources, log):
     if not (generated / "generation.json").is_file():
         if (generated / "src").exists():
             raise RuntimeError("An earlier game translation was interrupted. Preserve your saves and remove only the incomplete Builds folder before retrying.")
-        status("Translating your game locally. First launch can take a few minutes…")
+        status("Translating your game locally. This can take a few minutes…")
         run([sys.executable, source / "tools/generate.py", "--game-root", directory / "GameData", "--output", generated], log, env)
-    status("Building your private game. First launch can take a few minutes…")
+    status("Building your private game. This can take a few minutes…")
     compiler = subprocess.check_output(["/usr/bin/xcrun", "--find", "clang++"], stderr=log).decode().strip()
     disassembly = generated / "src/nfs3hp/disassembly"
     objects = generated.parent / "objects"
@@ -398,13 +453,17 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--iso', type=Path)
     source.add_argument('--installation')
+    source.add_argument('--uninstall', action='store_true',
+                        help='Delete imported game files in ~/Games/NFS3HP; keep saves and settings.')
     parser.add_argument('--resources', required=True, type=Path)
     parser.add_argument('--cache-root', required=True, type=Path)
     parser.add_argument('--fullscreen', action='store_true')
     parser.add_argument('--disable-intro', action='store_true')
     parser.add_argument('--disable-idle-demo', action='store_true')
     parser.add_argument('--night-visibility', type=int, choices=range(101), default=0, metavar='0..100')
-    parser.add_argument('--prepare-only', action='store_true')
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument('--prepare-only', action='store_true', help='Import the disc, then stop.')
+    stage.add_argument('--build-only', action='store_true', help='Import and build the game, then stop.')
     args = parser.parse_args()
     args.cache_root.mkdir(exist_ok=True, parents=True)
     with (args.cache_root / 'launcher.log').open('w') as log:
@@ -412,6 +471,20 @@ def main():
             library = args.cache_root.resolve()
             resources = args.resources.resolve()
             assets_root = Path.home() / 'Games' / 'NFS3HP'
+            if args.uninstall:
+                status('Removing the imported game files…')
+                removed, kept = uninstall(assets_root)
+                for path in removed:
+                    print('Removed ' + str(path), file=log)
+                for path in kept:
+                    print('Kept ' + str(path), file=log)
+                if not removed:
+                    status('No imported game files to remove.')
+                elif kept:
+                    status(f'Game files removed. Other items in {assets_root} were left in place.')
+                else:
+                    status('Game files removed. Your saves and settings were kept.')
+                return 0
             if args.installation is not None:
                 directory = prepared_installation(library, args.installation, assets_root)
                 if directory is None:
@@ -423,7 +496,7 @@ def main():
             if icon.is_file():
                 print('ICON: ' + str(icon), flush=True)
             if args.prepare_only:
-                status('Your game is ready.')
+                status('Your disc is imported.')
                 return 0
             env = dict(os.environ, NFS2SEA_FULLSCREEN='1' if args.fullscreen else '0')
             env['NFS3HP_NIGHT_VISIBILITY'] = str(args.night_visibility)
@@ -441,6 +514,9 @@ def main():
             env['NFS2SEA_DOCK_ICON'] = str(dock_icon if dock_icon.is_file() else resources / 'Launcher.png')
             build_game(directory, resources, log)
             game = game_bundle(directory, resources, log)
+            if args.build_only:
+                status('Your game is built. Press Launch to play.')
+                return 0
             status('Running Need for Speed III…')
             result = subprocess.run([str(game), str(directory / 'GameData')], stdout=log, stderr=subprocess.STDOUT, env=env)
             if result.returncode:
