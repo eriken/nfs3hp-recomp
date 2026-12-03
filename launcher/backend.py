@@ -360,6 +360,28 @@ def run(command, log, env=None):
     subprocess.run([str(item) for item in command], stdout=log, stderr=subprocess.STDOUT, env=env, check=True)
 
 
+def prune_builds(directory, keep, log):
+    """Delete translations and objects left by other launcher versions.
+
+    Only folders directly inside Builds are removed; saves and settings live
+    in GameData and are never touched.
+    """
+    builds = directory / "Builds"
+    if not builds.is_dir() or builds.is_symlink():
+        return []
+    removed = []
+    for path in sorted(builds.iterdir()):
+        if path.name == keep or path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            shutil.rmtree(path)
+            removed.append(path)
+            print("Removed old build " + path.name, file=log)
+        except OSError as error:
+            print("Could not remove old build " + path.name + ": " + str(error), file=log)
+    return removed
+
+
 def build_game(directory, resources, log):
     config = json.loads((resources / "release.json").read_text())
     stamp = directory / "native-build.json"
@@ -370,6 +392,7 @@ def build_game(directory, resources, log):
         if (cached["build_id"] == config["build_id"] and binary.is_file()
                 and digest(binary) == cached["binary_sha256"] and sdl.is_file()
                 and digest(sdl) == cached["sdl_sha256"]):
+            prune_builds(directory, config["build_id"], log)
             return
     except (OSError, ValueError, KeyError):
         pass
@@ -409,6 +432,7 @@ def build_game(directory, resources, log):
     run(["/usr/bin/codesign", "--force", "--sign", "-", binary], log)
     stamp.write_text(json.dumps({"build_id": config["build_id"], "binary_sha256": digest(binary),
                                  "sdl_sha256": digest(sdl)}, indent=2) + "\n")
+    prune_builds(directory, config["build_id"], log)
 
 
 def game_bundle(directory, resources, log):

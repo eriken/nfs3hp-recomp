@@ -275,6 +275,40 @@ class DiscTests(unittest.TestCase):
             self.assertTrue((root / 'Games/NFS3HP' / prepared.name / 'GameData').is_dir())
             self.assertIn('STATUS: Your game is built. Press Launch to play.', output.getvalue())
 
+    def test_current_build_prunes_other_builds_and_keeps_saves(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / 'installation'
+            resources = root / 'resources'
+            resources.mkdir()
+            (resources / 'release.json').write_text(json.dumps({'build_id': 'current'}))
+            for name in ('current', 'old-release', 'preview'):
+                (directory / 'Builds' / name / 'objects').mkdir(parents=True)
+                (directory / 'Builds' / name / 'objects/000.o').write_bytes(b'synthetic')
+            elsewhere = root / 'elsewhere'
+            elsewhere.mkdir()
+            (directory / 'Builds/linked').symlink_to(elsewhere, target_is_directory=True)
+            (directory / 'Builds/notes.txt').write_text('mine')
+            save = directory / 'GameData/FeData/Save/player.sav'
+            save.parent.mkdir(parents=True)
+            save.write_bytes(b'Keep my progress')
+            binary, sdl = directory / 'bin/nfs3hp', directory / 'Frameworks/libSDL3.0.dylib'
+            for path in (binary, sdl):
+                path.parent.mkdir()
+                path.write_bytes(b'synthetic ' + path.name.encode())
+            (directory / 'native-build.json').write_text(json.dumps({
+                'build_id': 'current', 'binary_sha256': backend.digest(binary),
+                'sdl_sha256': backend.digest(sdl)}))
+
+            with patch.object(backend, 'run', side_effect=AssertionError('Game was rebuilt')):
+                backend.build_game(directory, resources, io.StringIO())
+            self.assertEqual(sorted(path.name for path in (directory / 'Builds').iterdir()),
+                             ['current', 'linked', 'notes.txt'])
+            self.assertTrue((directory / 'Builds/current/objects/000.o').is_file())
+            self.assertTrue(elsewhere.is_dir())
+            self.assertEqual(save.read_bytes(), b'Keep my progress')
+            self.assertTrue(binary.is_file())
+
     def test_truncated_image_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             image = Path(temporary)/'bad.iso'
