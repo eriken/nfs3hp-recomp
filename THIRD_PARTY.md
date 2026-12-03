@@ -5,9 +5,14 @@ The translator and compatibility runtime originate in
 at commit `77ebdb3b6a21925ccfc4fc4c1d712abec3e1945a`. This repository carries
 local macOS ARM64 and NFS III 3dfx adaptations, reusing our NFS II SE Mac runtime fixes. Its initial history is a clean
 source-only import: upstream binary and game-derived files were excluded.
-The upstream checkout did not provide a top-level LICENSE file. This import
-preserves existing source notices and does not assign a new blanket license to
-upstream code.
+The upstream author, TryCatch2022, has stated that the project is open source
+under the modified (3-clause) BSD license and may be forked
+([motor-dev/nfs-recompiled#1](https://github.com/motor-dev/nfs-recompiled/issues/1#issuecomment-4923036440)).
+The upstream repository does not yet include a LICENSE file; a request to add
+one is open as [motor-dev/nfs-recompiled#3](https://github.com/motor-dev/nfs-recompiled/issues/3).
+Upstream code and this repository's changes are distributed under the BSD
+3-Clause license in [LICENSE](LICENSE), except files that carry their own
+notices, listed below.
 
 - `include/sse2neon.h`: SSE2NEON v1.8.0, MIT license and copyright notice in file.
   Source: https://github.com/DLTcollab/sse2neon/tree/v1.8.0

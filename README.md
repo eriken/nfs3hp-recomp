@@ -63,9 +63,9 @@ packaging, and checks.
 
 Based on [motor-dev/nfs-recompiled](https://github.com/motor-dev/nfs-recompiled),
 with macOS improvements carried over from our NFS II SE project. See
-[THIRD_PARTY.md](THIRD_PARTY.md) for source credits and notices. Upstream supplied
-no top-level license; this repository does not assign a new blanket license to
-inherited code.
+[THIRD_PARTY.md](THIRD_PARTY.md) for source credits and notices. The source is
+available under the BSD 3-Clause license in [LICENSE](LICENSE); bundled
+third-party files keep their own licenses.
 
 ## Legal
 
