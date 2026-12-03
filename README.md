@@ -65,6 +65,8 @@ still incomplete.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for source builds, supported disc hashes,
 packaging, and checks.
+Before opening an issue or pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
+This project supports macOS only; for Windows or Linux, fork it and adapt it.
 
 Based on [motor-dev/nfs-recompiled](https://github.com/motor-dev/nfs-recompiled),
 with macOS improvements carried over from our NFS II SE project. See
