@@ -7,6 +7,11 @@ or Rosetta is needed.
 This is an **experimental, unofficial fan project**, with some rough edges still
 to work out. It is not affiliated with or endorsed by Electronic Arts.
 
+<p align="center">
+  <img src="docs/images/launcher.webp" alt="The NFS III launcher, with disc, display, and night visibility settings beside a Launch button" width="49%">
+  <img src="docs/images/gameplay.webp" alt="Need for Speed III: Hot Pursuit running in a Mac window: a yellow sports car racing on a snowy mountain road" width="49%">
+</p>
+
 ## Get started
 
 You’ll need an **Apple Silicon Mac running macOS 15 or later** and a disc image

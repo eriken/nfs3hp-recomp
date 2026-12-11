@@ -101,7 +101,9 @@ ctest --test-dir build-runtime --output-on-failure
 ```
 
 The source audit checks Git's actual staged bytes. It rejects local/generated
-directories, binaries, media, and embedded executable segment arrays. The launcher workflow runs these checks before packaging. Keep `work/`, `outputs/`,
+directories, binaries, media, and embedded executable segment arrays. The only
+exception is README screenshots: PNG, JPEG, or WebP files directly in
+`docs/images/`. The launcher workflow runs these checks before packaging. Keep `work/`, `outputs/`,
 `local/`, `generated/`, build directories, and packaged apps out of commits.
 
 ## Automated launcher builds

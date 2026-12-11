@@ -9,12 +9,22 @@ ROOT = Path(__file__).resolve().parents[1]
 TEXT_SUFFIXES = {'.cpp', '.mm', '.h', '.py', '.md', '.txt', '.cmake', '.yml', '.yaml', '.toml', '.swift', '.win'}
 SPECIAL_NAMES = {'.gitignore', '.gitattributes', 'CMakeLists.txt', 'LICENSE', 'NOTICE', 'VERSION'}
 BINARY_MAGIC = (b'MZ', b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\x7fELF')
+# README screenshots are the only binary files allowed, and only directly in docs/images.
+DOC_IMAGE_DIR = ('docs', 'images')
+DOC_IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.webp'}
+
+
+def is_image(data):
+    return (data.startswith(b'\x89PNG\r\n\x1a\n') or data.startswith(b'\xff\xd8\xff')
+            or (data[:4] == b'RIFF' and data[8:12] == b'WEBP'))
 
 
 def violation(name, data):
     path = Path(name)
     if path.parts[0] in {'local', 'generated', 'dist', 'work', 'outputs', '.venv'} or 'disassembly' in path.parts or path.parts[0].startswith('build'):
         return 'local or generated content'
+    if path.parts[:-1] == DOC_IMAGE_DIR and path.suffix.lower() in DOC_IMAGE_SUFFIXES:
+        return None if is_image(data) else 'not a PNG, JPEG, or WebP image'
     if path.suffix not in TEXT_SUFFIXES and path.name not in SPECIAL_NAMES:
         return 'not an allowed source/document file'
     if data.startswith(BINARY_MAGIC) or b'\x00' in data:

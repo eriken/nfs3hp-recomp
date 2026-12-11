@@ -396,6 +396,17 @@ class BoundaryTests(unittest.TestCase):
         self.assertIsNone(violation('launcher/Launcher.swift', b'import SwiftUI'))
         self.assertIsNone(violation('launcher/install.win', b'english\nlocal\n'))
 
+    def test_readme_screenshots_allowed_only_in_docs_images(self):
+        webp = b'RIFF\x10\x00\x00\x00WEBPVP8 '
+        self.assertIsNone(violation('docs/images/gameplay.webp', webp))
+        self.assertIsNone(violation('docs/images/launcher.png', b'\x89PNG\r\n\x1a\n\x00'))
+        for path, data in [('docs/images/game.webp', b'MZfake executable'),
+                           ('docs/images/nested/shot.webp', webp),
+                           ('docs/images/track.fsh', webp),
+                           ('launcher/shot.webp', webp)]:
+            with self.subTest(path=path):
+                self.assertIsNotNone(violation(path, data))
+
 
 if __name__ == '__main__':
     unittest.main()
